@@ -17,7 +17,6 @@ using NeuralPDE, Lux, ModelingToolkit, NeuralLyapunov, ComponentArrays
 using ModelingToolkit: inputs
 using SciMLBase: ODEFunction, ODEInputFunction, ODEProblem
 using NeuralLyapunovProblemLibrary
-import Boltz.Layers: PeriodicEmbedding
 import Optimization, OptimizationOptimisers
 using Random, StableRNGs
 
@@ -47,8 +46,10 @@ dim_hidden = 20
 dim_phi = 2
 dim_u = 1
 dim_output = dim_phi + dim_u
+# Embed the state (θ, ω) so that the network is 2π-periodic in θ
+periodic_embedding(x) = vcat(x[2:2, :], sin.(x[1:1, :]), cos.(x[1:1, :]))
 chain = [Chain(
-             PeriodicEmbedding([1], [2π]),
+             WrappedFunction(periodic_embedding),
              Dense(3, dim_hidden, tanh),
              Dense(dim_hidden, dim_hidden, tanh),
              Dense(dim_hidden, 1)
@@ -158,7 +159,7 @@ bounds = [
 ```
 
 We'll use an architecture that's ``2\pi``-periodic in ``\theta`` so that we can train on just one period of ``\theta`` and don't need to add any periodic boundary conditions.
-To achieve that, we use `Boltz.Layers.PeriodicEmbedding([1], [2pi])`, enforces `2pi`-periodicity in input number `1`.
+To achieve that, the first layer replaces ``\theta`` with ``\sin\theta`` and ``\cos\theta``, using a stateless [`Lux.WrappedFunction`](https://lux.csail.mit.edu/stable/api/Lux/layers#Misc.-Helper-Layers).
 Additionally, we include output dimensions for both the neural Lyapunov function and the neural controller.
 
 Other than that, setting up the neural network using Lux and NeuralPDE training strategy is no different from any other physics-informed neural network problem.
@@ -166,7 +167,6 @@ For more on that aspect, see the [NeuralPDE documentation](https://docs.sciml.ai
 
 ```@example policy_search
 using Lux, ComponentArrays
-using Boltz.Layers: PeriodicEmbedding
 using StableRNGs
 
 # Stable random number generator for doc stability
@@ -179,8 +179,10 @@ dim_hidden = 20
 dim_phi = 2
 dim_u = 1
 dim_output = dim_phi + dim_u
+# Embed the state (θ, ω) so that the network is 2π-periodic in θ
+periodic_embedding(x) = vcat(x[2:2, :], sin.(x[1:1, :]), cos.(x[1:1, :]))
 chain = [Chain(
-             PeriodicEmbedding([1], [2π]),
+             WrappedFunction(periodic_embedding),
              Dense(dim_state + 1, dim_hidden, tanh),
              Dense(dim_hidden, dim_hidden, tanh),
              Dense(dim_hidden, 1)

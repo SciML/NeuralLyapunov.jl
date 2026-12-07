@@ -1,6 +1,6 @@
 using NeuralLyapunov, BenchmarkTools
 using NeuralPDE, Lux, ComponentArrays, ModelingToolkit
-import Boltz.Layers: PeriodicEmbedding, MLP
+import Boltz.Layers: MLP
 using OptimizationOptimisers: Adam
 using StableRNGs, Random
 using LinearAlgebra, ForwardDiff
@@ -34,9 +34,13 @@ f = ODEFunction(dynamics)
 dim_state = length(bounds)
 dim_hidden = 15
 dim_output = 2
+periodic_embedding(x::AbstractMatrix) = vcat(x[2:2, :], sin.(x[1:1, :]), cos.(x[1:1, :]))
+periodic_embedding(x::AbstractVector) = vec(periodic_embedding(reshape(x, :, 1)))
 chain = [
-    Chain(PeriodicEmbedding([1], [2π]), MLP(dim_state + 1, (dim_hidden, dim_hidden, 1), tanh)) for
-        _ in 1:dim_output
+    Chain(
+        WrappedFunction(periodic_embedding),
+        MLP(dim_state + 1, (dim_hidden, dim_hidden, 1), tanh)
+    ) for _ in 1:dim_output
 ]
 ps, st = Lux.setup(rng, chain)
 ps = ps |> ComponentArray |> f64

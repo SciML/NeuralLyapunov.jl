@@ -10,7 +10,6 @@ These results will be represented by a confusion matrix using the simulation res
 
 ```julia
 using NeuralPDE, NeuralLyapunov, Lux
-using Boltz.Layers: PeriodicEmbedding
 import OptimizationOptimisers
 using StableRNGs, Random
 
@@ -39,8 +38,10 @@ dim_hidden = 25
 dim_phi = 3
 dim_u = 1
 dim_output = dim_phi + dim_u
+# Embed the state (θ, ω) so that the network is 2π-periodic in θ
+periodic_embedding(x) = vcat(x[2:2, :], sin.(x[1:1, :]), cos.(x[1:1, :]))
 chain = [Chain(
-             PeriodicEmbedding([1], Float32[2π]),
+             WrappedFunction(periodic_embedding),
              Dense(dim_state + 1, dim_hidden, tanh),
              Dense(dim_hidden, dim_hidden, tanh),
              Dense(dim_hidden, 1)
@@ -104,7 +105,6 @@ Much of the set up is the same as in the [policy search demo](policy_search.md),
 
 ```@example benchmarking
 using NeuralPDE, NeuralLyapunov, Lux
-import Boltz.Layers: PeriodicEmbedding
 using Random, StableRNGs
 
 Random.seed!(200)
@@ -131,8 +131,10 @@ dim_hidden = 25
 dim_phi = 3
 dim_u = 1
 dim_output = dim_phi + dim_u
+# Embed the state (θ, ω) so that the network is 2π-periodic in θ
+periodic_embedding(x) = vcat(x[2:2, :], sin.(x[1:1, :]), cos.(x[1:1, :]))
 chain = [Chain(
-             PeriodicEmbedding([1], Float32[2π]),
+             WrappedFunction(periodic_embedding),
              Dense(3, dim_hidden, tanh),
              Dense(dim_hidden, dim_hidden, tanh),
              Dense(dim_hidden, 1)
@@ -193,7 +195,7 @@ Note that this option is imported from `DiffEqGPU` and has certain restrictions 
 For example, the dynamics may not allocate memory (build arrays), so in-place dynamics must be defined in addition to the out-of-place dynamics that NeuralLyapunov usually requires.
 (Providing both can be achieved by defining both methods for the same function and passing in an `ODEFunction` made from that function.)
 For this reason, using `EnsembleDistributed()` or `EnsembleThreads()` is recommended.
-In either case, training itself runs on the CPU: NeuralPDE 7 does not support GPU training of a `PDESystem` (see [NeuralPDE.jl#1161](https://github.com/SciML/NeuralPDE.jl/issues/1161)), so `ensemble_alg` only controls where the evaluation simulations run.
+In either case, `benchmark` trains on the CPU, so `ensemble_alg` only controls where the evaluation simulations run.
 
 ```@example benchmarking
 using SciMLBase: EnsembleSerial

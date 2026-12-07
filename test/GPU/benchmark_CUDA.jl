@@ -63,7 +63,6 @@ const gpud = CUDADevice()
     opt = [Adam(1.0f-2), Adam(1.0f-3), Adam(1.0f-5)]
     optimization_args = [:maxiters => 300]
 
-    # NeuralPDE 7 cannot train a PDESystem on the GPU (SciML/NeuralPDE.jl#1161)
     @test_throws ArgumentError benchmark(
         dynamics,
         lb,

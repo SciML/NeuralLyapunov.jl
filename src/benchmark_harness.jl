@@ -20,8 +20,7 @@ Supplying a vector of `Pair`s in `optimization_args` will use the same arguments
 optimization pass, and supplying a vector of such vectors will use potentially different
 arguments for each optimization pass.
 
-Training runs on the CPU: NeuralPDE 7 does not support GPU training of a `PDESystem`
-(see [NeuralPDE.jl#1161](https://github.com/SciML/NeuralPDE.jl/issues/1161)), so an
+`benchmark` trains on the CPU, so an
 `init_params` stored on a GPU (or other accelerator) throws an `ArgumentError`. The
 evaluation simulations can still run on the GPU by passing, e.g.,
 [`EnsembleGPUArray`](https://docs.sciml.ai/DiffEqGPU/stable/manual/ensemblegpuarray/) as
@@ -594,10 +593,8 @@ function check_host_params(init_params)
     device = get_device_type(init_params)
     device === Nothing || device <: CPUDevice || throw(
         ArgumentError(
-            "`init_params` is stored on a $(device), but NeuralPDE 7 only supports \
-            training a `PDESystem` on the CPU \
-            (https://github.com/SciML/NeuralPDE.jl/issues/1161). Move `init_params` to \
-            the CPU, e.g., with `cpu_device()(init_params)`."
+            "`init_params` is stored on a $(device), but `benchmark` trains on the CPU. \
+            Move `init_params` to the CPU, e.g., with `cpu_device()(init_params)`."
         )
     )
     return nothing

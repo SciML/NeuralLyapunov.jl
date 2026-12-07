@@ -1,11 +1,13 @@
 using NeuralPDE, Lux, NeuralLyapunov, SciMLBase
 using ModelingToolkitBase: @named
 using OrdinaryDiffEqTsit5: Tsit5
-import Boltz.Layers: PeriodicEmbedding, MLP
+import Boltz.Layers: MLP
 import Optimization
 using OptimizationOptimisers: Adam
 using StableRNGs, Random
 using Test, LinearAlgebra, ForwardDiff
+
+include(joinpath(@__DIR__, "..", "periodic_embedding.jl"))
 
 rng = StableRNG(0)
 Random.seed!(200)
@@ -39,7 +41,7 @@ dim_u = 1
 dim_output = dim_phi + dim_u
 chain = [
     Chain(
-        PeriodicEmbedding([1], Float32[2π]),
+        WrappedFunction(periodic_embedding),
         MLP(dim_state + 1, (dim_hidden, dim_hidden, 1), tanh)
     ) for _ in 1:dim_output
 ]

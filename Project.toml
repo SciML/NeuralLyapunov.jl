@@ -4,7 +4,6 @@ version = "0.5.0"
 authors = ["Nicholas Klugman <13633349+nicholaskl97@users.noreply.github.com>"]
 
 [deps]
-Boltz = "4544d5e4-abc5-4dea-817f-29e4c205d9c8"
 DataFrames = "a93c6f00-e57d-5684-b7b6-d8193f3e46c0"
 DifferentiationInterface = "a0c0ee7d-e4b9-4e03-894e-1c5f64a51d63"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
@@ -40,7 +39,7 @@ MatrixEquations = "2.5.7, 3.0"
 ModelingToolkit = "11.43"
 ModelingToolkitBase = "1.72"
 NeuralLyapunovProblemLibrary = "0.2.7"
-NeuralPDE = "7.3.2"
+NeuralPDE = "7.4"
 Optimization = "5.9.1"
 OptimizationOptimisers = "0.3.21"
 OrdinaryDiffEqRosenbrock = "2"
@@ -59,6 +58,7 @@ julia = "1.10"
 
 [extras]
 BenchmarkTools = "6e4b80f9-dd63-53aa-95a3-0cdb28fa8baf"
+Boltz = "4544d5e4-abc5-4dea-817f-29e4c205d9c8"
 ComponentArrays = "b0b7db55-cfe3-40fc-9ded-d10e2dbeff66"
 Integrals = "de52edbc-65ea-441a-8357-d3a637375a31"
 ModelingToolkit = "961ee093-0014-501f-94e3-6117800e7a78"
@@ -71,4 +71,4 @@ SciMLTesting = "09d9d899-5365-40a9-917a-5f67fddea283"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["BenchmarkTools", "ComponentArrays", "Integrals", "ModelingToolkit", "NeuralLyapunovProblemLibrary", "Optimization", "OptimizationOptimisers", "Random", "SafeTestsets", "SciMLTesting", "Test"]
+test = ["BenchmarkTools", "Boltz", "ComponentArrays", "Integrals", "ModelingToolkit", "NeuralLyapunovProblemLibrary", "Optimization", "OptimizationOptimisers", "Random", "SafeTestsets", "SciMLTesting", "Test"]
