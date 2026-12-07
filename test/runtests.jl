@@ -3,6 +3,9 @@ using SciMLTesting
 
 run_tests(;
     core = function ()
+        @time @safetestset "Package load" begin
+            include(joinpath(@__DIR__, "Core", "package_load.jl"))
+        end
         @time @safetestset "Damped simple harmonic oscillator" begin
             include(joinpath(@__DIR__, "Core", "damped_sho.jl"))
         end
