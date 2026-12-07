@@ -1,3 +1,26 @@
+# `x -> model(x) - model(x0)`. `PhysicsInformedNN` evaluates networks without layer state,
+# and Enzyme on Julia 1.10 rejects numbers or arrays held by a layer, so `x0` is a type
+# parameter.
+struct VanishAt{x0, M} <: AbstractLuxWrapperLayer{:model}
+    model::M
+end
+
+function VanishAt(model, x0::AbstractVector)
+    return VanishAt{Tuple(Float64.(x0)), typeof(model)}(model)
+end
+
+function (s::VanishAt{x0})(x::AbstractMatrix, ps, st) where {x0}
+    device = something(get_device(x), identity)
+    ϕ0, st = s.model(device(collect(map(float(eltype(x)), x0))), ps, st)
+    ϕx, st = s.model(x, ps, st)
+    return ϕx .- ϕ0, st
+end
+
+function (s::VanishAt)(x::AbstractVector, ps, st)
+    y, st = s(reshape(x, :, 1), ps, st)
+    return vec(y), st
+end
+
 """
     AdditiveLyapunovNet(ϕ; ψ, m, r, dim_ϕ, dim_m, fixed_point)
 
@@ -21,10 +44,9 @@ term will be positive semidefinite.
     of dimension `dim_m` and ``m(x) = m(x_0)`` should imply that ``x`` is an equilibrium to
     be analyzed by the Lyapunov function. Defaults to
     [`Lux.NoOpLayer()`](https://lux.csail.mit.edu/dev/api/Lux/layers#Misc.-Helper-Layers),
-    which is typically the right choice when analyzing a single equilibrium point. Consider
-    using a
-    [`Boltz.Layers.PeriodicEmbedding`](https://luxdl.github.io/Boltz.jl/dev/api/layers#Boltz.Layers-API-Reference)
-    if any of the state variables are periodic. Users may provide a function instead of a
+    which is typically the right choice when analyzing a single equilibrium point. If any of
+    the state variables are periodic, consider a function computing their sine and cosine.
+    Users may provide a function instead of a
     Lux layer, in which case it will be wrapped into a layer via
     [`Lux.WrappedFunction`](https://lux.csail.mit.edu/dev/api/Lux/layers#Misc.-Helper-Layers).
   - `r`: A Lux layer representing a positive definite function that maps the output of `m`
@@ -75,19 +97,11 @@ function AdditiveLyapunovNet(
     return Parallel(
         +,
         Chain(
-            ShiftTo(
-                ϕ,
-                fixed_point,
-                zeros(eltype(fixed_point), dim_ϕ)
-            ),
+            VanishAt(ϕ, fixed_point),
             ψ
         ),
         Chain(
-            ShiftTo(
-                m,
-                fixed_point,
-                zeros(eltype(fixed_point), dim_m)
-            ),
+            VanishAt(m, fixed_point),
             r
         )
     )
@@ -115,10 +129,9 @@ term will be strictly positive.
     of dimension `dim_m` and ``m(x) = m(x_0)`` should imply that ``x`` is an equilibrium to
     be analyzed by the Lyapunov function. Defaults to
     [`Lux.NoOpLayer()`](https://lux.csail.mit.edu/dev/api/Lux/layers#Misc.-Helper-Layers),
-    which is typically the right choice when analyzing a single equilibrium point. Consider
-    using a
-    [`Boltz.Layers.PeriodicEmbedding`](https://luxdl.github.io/Boltz.jl/dev/api/layers#Boltz.Layers-API-Reference)
-    if any of the state variables are periodic. Users may provide a function instead of a
+    which is typically the right choice when analyzing a single equilibrium point. If any of
+    the state variables are periodic, consider a function computing their sine and cosine.
+    Users may provide a function instead of a
     Lux layer, in which case it will be wrapped into a layer via
     [`Lux.WrappedFunction`](https://lux.csail.mit.edu/dev/api/Lux/layers#Misc.-Helper-Layers).
   - `r`: A Lux layer representing a positive definite function that maps the output of `m`
@@ -166,11 +179,7 @@ function MultiplicativeLyapunovNet(
         .*,
         Chain(ϕ, ζ),
         Chain(
-            ShiftTo(
-                m,
-                fixed_point,
-                zeros(eltype(fixed_point), dim_m)
-            ),
+            VanishAt(m, fixed_point),
             r
         )
     )

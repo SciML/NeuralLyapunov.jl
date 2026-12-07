@@ -1,9 +1,12 @@
 using NeuralPDE, NeuralLyapunov, Lux, NeuralLyapunovProblemLibrary, SciMLBase
+using Integrals: GaussLegendre
 using ModelingToolkit: unbound_inputs, mtkcompile, unknowns, @mtkcompile, @named
-import Boltz.Layers: PeriodicEmbedding, MLP
+import Boltz.Layers: MLP
 using OptimizationOptimisers: Adam
 using StableRNGs, Random
 using Test
+
+include(joinpath(@__DIR__, "..", "periodic_embedding.jl"))
 
 ###################### Damped simple harmonic oscillator ######################
 @testset "Simple harmonic oscillator benchmarking" begin
@@ -125,7 +128,7 @@ end
     dim_output = dim_phi + dim_u
     chain = [
         Chain(
-            PeriodicEmbedding([1], Float32[2π]),
+            WrappedFunction(periodic_embedding),
             MLP(dim_state + 1, (dim_hidden, dim_hidden, 1), tanh)
         ) for _ in 1:dim_output
     ]
@@ -161,7 +164,9 @@ end
 
     # Define optimization parameters
     opt = [Adam(0.05), Adam(0.001)]
-    optimization_args = [[:maxiters => 300], [:maxiters => 300]]
+    n_user_callback_calls = Ref(0)
+    user_callback = (state, loss) -> (n_user_callback_calls[] += 1; false)
+    optimization_args = [[:maxiters => 300, :callback => user_callback], [:maxiters => 300]]
 
     # Run benchmark
     endpoint_check = (x) -> ≈([sin(x[1]), cos(x[1]), x[2]], [0, -1, 0], atol = 5.0e-3)
@@ -183,8 +188,7 @@ end
         parameter_syms,
         endpoint_check,
         classifier,
-        init_params = ps,
-        init_states = st
+        init_params = ps
     )
 
     # Resulting controller should drive more states to equilibrium than not
@@ -225,6 +229,15 @@ end
     # Check predicted classification
     predicted = benchmarking_results.data[!, "Predicted in RoA"]
     @test all(classifier.(V_samples, V̇_samples, states) .== predicted)
+
+    # Losses are logged every 50 iterations, counted across both 300-iteration passes
+    losses = benchmarking_results.training_losses
+    @test losses.Iteration == 50:50:600
+    @test all(isfinite, losses.Loss)
+    @test last(losses.Loss) < first(losses.Loss)
+
+    # A user-supplied callback still runs alongside the loss logging
+    @test n_user_callback_calls[] ≥ 300
 end
 
 ############################### Damped pendulum ###############################
@@ -247,13 +260,13 @@ end
     dim_output = 2
     chain = [
         Chain(
-            PeriodicEmbedding([1], Float32[2π]),
+            WrappedFunction(periodic_embedding),
             MLP(dim_state + 1, (dim_hidden, dim_hidden, 1), tanh)
         ) for _ in 1:dim_output
     ]
 
     # Define neural network discretization
-    strategy = QuadratureTraining()
+    strategy = QuadratureTraining(; quadrature_alg = GaussLegendre(n = 30))
 
     # Define neural Lyapunov structure and corresponding minimization condition
     periodic_pos_def = function (state, fixed_point)
@@ -345,7 +358,7 @@ end
     dim_output = dim_phi + dim_u
     chain = [
         Chain(
-            PeriodicEmbedding([1], [2π]),
+            WrappedFunction(periodic_embedding),
             MLP(dim_state + 1, (dim_hidden, dim_hidden, 1), tanh)
         ) for _ in 1:dim_output
     ]
@@ -405,8 +418,7 @@ end
         fixed_point = upright_equilibrium,
         optimization_args,
         endpoint_check,
-        init_params = ps,
-        init_states = st
+        init_params = ps
     )
     cm = out.confusion_matrix
 

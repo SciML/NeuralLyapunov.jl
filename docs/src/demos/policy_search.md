@@ -17,7 +17,6 @@ using NeuralPDE, Lux, ModelingToolkit, NeuralLyapunov, ComponentArrays
 using ModelingToolkit: inputs
 using SciMLBase: ODEFunction, ODEInputFunction, ODEProblem
 using NeuralLyapunovProblemLibrary
-import Boltz.Layers: PeriodicEmbedding
 import Optimization, OptimizationOptimisers
 using Random, StableRNGs
 
@@ -47,8 +46,10 @@ dim_hidden = 20
 dim_phi = 2
 dim_u = 1
 dim_output = dim_phi + dim_u
+# Embed the state (θ, ω) so that the network is 2π-periodic in θ
+periodic_embedding(x) = vcat(x[2:2, :], sin.(x[1:1, :]), cos.(x[1:1, :]))
 chain = [Chain(
-             PeriodicEmbedding([1], [2π]),
+             WrappedFunction(periodic_embedding),
              Dense(3, dim_hidden, tanh),
              Dense(dim_hidden, dim_hidden, tanh),
              Dense(dim_hidden, 1)
@@ -59,7 +60,7 @@ st = st |> f64
 
 # Define neural network discretization
 strategy = QuasiRandomTraining(5000)
-discretization = PhysicsInformedNN(chain, strategy; init_params = ps, init_states = st)
+discretization = PhysicsInformedNN(chain, strategy; init_params = ps)
 
 # Define neural Lyapunov structure
 periodic_pos_def = function (state, fixed_point)
@@ -94,17 +95,19 @@ spec = NeuralLyapunovSpecification(structure, minimization_condition, decrease_c
 ######################## Construct OptimizationProblem ########################
 
 prob = discretize(pde_system, discretization)
+# Draw new collocation points at every iteration
+md = pinn_metadata(prob)
+resample = (state, loss) -> (resample!(state.p, md); false)
 
 ########################## Solve OptimizationProblem ##########################
 
-res = Optimization.solve(prob, OptimizationOptimisers.Adam(0.01); maxiters = 300)
-prob = Optimization.remake(prob, u0 = res.u)
-res = Optimization.solve(prob, OptimizationOptimisers.Adam(0.001); maxiters = 300)
+res = Optimization.solve(prob, OptimizationOptimisers.Adam(0.01); maxiters = 300, callback = resample)
+prob = Optimization.remake(prob, u0 = res.original_sol.u)
+res = Optimization.solve(prob, OptimizationOptimisers.Adam(0.001); maxiters = 300, callback = resample)
 
 ###################### Get numerical numerical functions ######################
 
-net = discretization.phi
-_θ = res.u.depvar
+net, _θ = get_network_and_parameters(prob, res)
 
 open_loop_pendulum_dynamics = ODEInputFunction(pendulum)
 params = setdiff(parameters(pendulum), unbound_inputs(pendulum))
@@ -156,7 +159,7 @@ bounds = [
 ```
 
 We'll use an architecture that's ``2\pi``-periodic in ``\theta`` so that we can train on just one period of ``\theta`` and don't need to add any periodic boundary conditions.
-To achieve that, we use `Boltz.Layers.PeriodicEmbedding([1], [2pi])`, enforces `2pi`-periodicity in input number `1`.
+To achieve that, the first layer replaces ``\theta`` with ``\sin\theta`` and ``\cos\theta``, using a stateless [`Lux.WrappedFunction`](https://lux.csail.mit.edu/stable/api/Lux/layers#Misc.-Helper-Layers).
 Additionally, we include output dimensions for both the neural Lyapunov function and the neural controller.
 
 Other than that, setting up the neural network using Lux and NeuralPDE training strategy is no different from any other physics-informed neural network problem.
@@ -164,7 +167,6 @@ For more on that aspect, see the [NeuralPDE documentation](https://docs.sciml.ai
 
 ```@example policy_search
 using Lux, ComponentArrays
-using Boltz.Layers: PeriodicEmbedding
 using StableRNGs
 
 # Stable random number generator for doc stability
@@ -177,8 +179,10 @@ dim_hidden = 20
 dim_phi = 2
 dim_u = 1
 dim_output = dim_phi + dim_u
+# Embed the state (θ, ω) so that the network is 2π-periodic in θ
+periodic_embedding(x) = vcat(x[2:2, :], sin.(x[1:1, :]), cos.(x[1:1, :]))
 chain = [Chain(
-             PeriodicEmbedding([1], [2π]),
+             WrappedFunction(periodic_embedding),
              Dense(dim_state + 1, dim_hidden, tanh),
              Dense(dim_hidden, dim_hidden, tanh),
              Dense(dim_hidden, 1)
@@ -194,7 +198,7 @@ using NeuralPDE
 
 # Define neural network discretization
 strategy = QuasiRandomTraining(5000)
-discretization = PhysicsInformedNN(chain, strategy; init_params = ps, init_states = st)
+discretization = PhysicsInformedNN(chain, strategy; init_params = ps)
 nothing # hide
 ```
 
@@ -256,16 +260,18 @@ Now, we solve the PDESystem using NeuralPDE the same way we would any PINN probl
 
 ```@example policy_search
 prob = discretize(pde_system, discretization)
+# Draw new collocation points at every iteration
+md = pinn_metadata(prob)
+resample = (state, loss) -> (resample!(state.p, md); false)
 
 using Optimization: solve, remake
 using OptimizationOptimisers: Adam
 
-res = solve(prob, Adam(0.01); maxiters = 300)
-prob = remake(prob, u0 = res.u)
-res = solve(prob, Adam(0.001); maxiters = 300)
+res = solve(prob, Adam(0.01); maxiters = 300, callback = resample)
+prob = remake(prob, u0 = res.original_sol.u)
+res = solve(prob, Adam(0.001); maxiters = 300, callback = resample)
 
-net = discretization.phi
-_θ = res.u.depvar
+net, _θ = get_network_and_parameters(prob, res)
 ```
 
 We can use the result of the optimization problem to build the Lyapunov candidate as a Julia function, as well as extract our controller, using the [`get_policy`](@ref) function.

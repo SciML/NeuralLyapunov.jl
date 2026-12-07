@@ -1,6 +1,6 @@
 using NeuralLyapunov, BenchmarkTools
 using NeuralPDE, Lux, ComponentArrays, ModelingToolkit
-import Boltz.Layers: PeriodicEmbedding, MLP
+import Boltz.Layers: MLP
 using OptimizationOptimisers: Adam
 using StableRNGs, Random
 using LinearAlgebra, ForwardDiff
@@ -34,16 +34,20 @@ f = ODEFunction(dynamics)
 dim_state = length(bounds)
 dim_hidden = 15
 dim_output = 2
+periodic_embedding(x::AbstractMatrix) = vcat(x[2:2, :], sin.(x[1:1, :]), cos.(x[1:1, :]))
+periodic_embedding(x::AbstractVector) = vec(periodic_embedding(reshape(x, :, 1)))
 chain = [
-    Chain(PeriodicEmbedding([1], [2π]), MLP(dim_state + 1, (dim_hidden, dim_hidden, 1), tanh)) for
-        _ in 1:dim_output
+    Chain(
+        WrappedFunction(periodic_embedding),
+        MLP(dim_state + 1, (dim_hidden, dim_hidden, 1), tanh)
+    ) for _ in 1:dim_output
 ]
 ps, st = Lux.setup(rng, chain)
 ps = ps |> ComponentArray |> f64
 st = st |> f64
 
 strategy = QuasiRandomTraining(500)
-discretization = PhysicsInformedNN(chain, strategy; init_params = ps, init_states = st)
+discretization = PhysicsInformedNN(chain, strategy; init_params = ps)
 
 periodic_pos_def = function (state, fixed_point)
     θ, ω = state
@@ -84,19 +88,30 @@ SUITE["construction"]["discretize"] = @benchmarkable discretize(
 # =============================================================================
 
 prob = discretize(pde_system, discretization)
+resample = if isdefined(NeuralPDE, :pinn_metadata)
+    md = NeuralPDE.pinn_metadata(prob)
+    (state, loss) -> (NeuralPDE.resample!(state.p, md); false)
+else
+    (state, loss) -> false
+end
 
 SUITE["solve"] = BenchmarkGroup()
 
 SUITE["solve"]["adam_5iters"] = @benchmarkable solve(
-    $prob, Adam(0.1); maxiters = 5
+    $prob, Adam(0.1); maxiters = 5, callback = $resample
 ) seconds = 240
 
 # =============================================================================
 # Lyapunov function extraction + evaluation (untrained initial params)
 # =============================================================================
 
+phi, θ = if isdefined(NeuralLyapunov, :get_network_and_parameters)
+    get_network_and_parameters(prob, prob.u0)
+else
+    discretization.phi, prob.u0.depvar
+end
 V, V̇ = get_numerical_lyapunov_function(
-    discretization.phi, prob.u0.depvar, structure, f,
+    phi, θ, structure, f,
     zeros(length(bounds)); p
 )
 
