@@ -1,4 +1,5 @@
 using NeuralPDE, NeuralLyapunov, Lux, NeuralLyapunovProblemLibrary, SciMLBase
+import Optimization
 using Integrals: GaussLegendre
 using ModelingToolkit: unbound_inputs, mtkcompile, unknowns, @mtkcompile, @named
 import Boltz.Layers: MLP
@@ -437,4 +438,103 @@ end
     @test maximum(out.data[!, "Initial θ"]) > 2π - Δθ
     @test minimum(out.data[!, "Initial θˍt"]) < -2.0f0 + Δω
     @test maximum(out.data[!, "Initial θˍt"]) > 2.0f0 - Δω
+end
+
+struct CallbackFreeTestOptimizer
+    calls::Base.RefValue{Int}
+    seen_maxiters::Base.RefValue{Any}
+end
+CallbackFreeTestOptimizer() = CallbackFreeTestOptimizer(Ref(0), Ref{Any}(nothing))
+SciMLBase.allowscallback(::CallbackFreeTestOptimizer) = false
+SciMLBase.requiresbounds(::CallbackFreeTestOptimizer) = false
+SciMLBase.allowsbounds(::CallbackFreeTestOptimizer) = false
+
+function SciMLBase.__solve(
+        prob::SciMLBase.OptimizationProblem,
+        opt::CallbackFreeTestOptimizer;
+        maxiters = nothing,
+        kwargs...
+    )
+    opt.calls[] += 1
+    opt.seen_maxiters[] = maxiters
+    u = copy(prob.u0)
+    cache = Optimization.OptimizationCache(prob, opt; maxiters, kwargs...)
+    return SciMLBase.build_solution(cache, opt, u, prob.f(u, prob.p))
+end
+
+@testset "Callback-free optimizer benchmarking" begin
+    println("Benchmark: Callback-free optimizer")
+
+    f(x, p, t) = -x
+    spec = NeuralLyapunovSpecification(
+        NoAdditionalStructure(),
+        DontCheckNonnegativity(),
+        AsymptoticStability()
+    )
+    chain = AdditiveLyapunovNet(Dense(1 => 2, tanh); dim_ϕ = 2, fixed_point = [0.0])
+    strategy = GridTraining(0.5)
+
+    single_opt = CallbackFreeTestOptimizer()
+    out_single = benchmark(
+        f,
+        [-1.0],
+        [1.0],
+        spec,
+        chain,
+        strategy,
+        single_opt;
+        n = 4,
+        simulation_time = 1.0,
+        optimization_args = [:maxiters => 2],
+        ensemble_alg = EnsembleSerial()
+    )
+    @test single_opt.calls[] == 1
+    @test single_opt.seen_maxiters[] == 2
+    @test size(out_single.data, 1) == 4
+    @test sum(out_single.confusion_matrix.Count) == 4
+    @test isempty(out_single.training_losses)
+
+    user_callback_calls = Ref(0)
+    user_callback = (state, loss) -> (user_callback_calls[] += 1; false)
+    mixed_opt = CallbackFreeTestOptimizer()
+    out_mixed = benchmark(
+        f,
+        [-1.0],
+        [1.0],
+        spec,
+        chain,
+        strategy,
+        [mixed_opt, Adam(0.01)];
+        n = 4,
+        simulation_time = 1.0,
+        optimization_args = [[:maxiters => 2], [:maxiters => 3, :callback => user_callback]],
+        log_frequency = 1,
+        ensemble_alg = EnsembleSerial()
+    )
+    @test mixed_opt.calls[] == 1
+    @test mixed_opt.seen_maxiters[] == 2
+    @test size(out_mixed.data, 1) == 4
+    @test sum(out_mixed.confusion_matrix.Count) == 4
+    @test user_callback_calls[] ≥ 3
+    @test out_mixed.training_losses.Iteration == 1:3
+
+    shared_opt = CallbackFreeTestOptimizer()
+    out_shared_args = benchmark(
+        f,
+        [-1.0],
+        [1.0],
+        spec,
+        chain,
+        strategy,
+        [Adam(0.01), shared_opt];
+        n = 4,
+        simulation_time = 1.0,
+        optimization_args = [:maxiters => 2],
+        log_frequency = 1,
+        ensemble_alg = EnsembleSerial()
+    )
+    @test shared_opt.calls[] == 1
+    @test shared_opt.seen_maxiters[] == 2
+    @test size(out_shared_args.data, 1) == 4
+    @test out_shared_args.training_losses.Iteration == 1:2
 end

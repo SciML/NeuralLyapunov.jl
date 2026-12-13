@@ -87,10 +87,10 @@ the user or generated automatically).
     `Pair`s. For more information, see the
     [Optimization.jl docs](https://docs.sciml.ai/Optimization/stable/API/solve/).
   - `log_frequency`: frequency (in iterations) at which to log the training loss; defaults
-    to `50`. The loss is recorded by an Optimization.jl callback, which also draws new
-    collocation points with `NeuralPDE.resample!` at every iteration (a no-op for training
-    strategies that do not resample) and is called before any `callback` supplied in
-    `optimization_args`.
+    to `50`. For optimizers with `SciMLBase.allowscallback(opt) == true`, the loss is
+    recorded by an Optimization.jl callback, which also draws new collocation points with
+    `NeuralPDE.resample!` at every iteration (a no-op for training strategies that do not
+    resample) and is called before any `callback` supplied in `optimization_args`.
   - `simulation_time`: simulation end time for checking if trajectory from a point reaches
     equilibrium
   - `ode_solver`: differential equation solver used in simulating the system for evaluation.
@@ -143,6 +143,9 @@ the user or generated automatically).
       reported by the optimizer (`state.iter` in the Optimization.jl callback), counted
       continuously across optimization passes when `opt` is a vector.
     - "Loss": the full weighted training loss at that iteration.
+    Optimization passes whose optimizer does not support callbacks
+    (`!SciMLBase.allowscallback(opt)`) do not invoke the logging callback and contribute no
+    progress rows (so `training_losses` is empty when no pass supports callbacks).
 """
 function benchmark(
         dynamics::System,
@@ -406,8 +409,9 @@ function _benchmark(
         resample!(state.p, md)
         return false
     end
-    optimization_args = with_training_callback(optimization_args, training_callback)
-    training = @timed benchmark_solve(opt_prob, opt, optimization_args, log_loss)
+    training = @timed benchmark_solve(
+        opt_prob, opt, optimization_args, log_loss, training_callback
+    )
     training_time = training.time
 
     # Get parameters from optimization result
@@ -508,41 +512,50 @@ function _benchmark(
     )
 end
 
-function benchmark_solve(prob, opt, optimization_args, log_loss)
+function _pass_optimization_args(opt, optimization_args, training_callback)
+    return if SciMLBase.allowscallback(opt)
+        with_training_callback(optimization_args, training_callback)
+    else
+        optimization_args
+    end
+end
+
+function benchmark_solve(prob, opt, optimization_args, log_loss, training_callback)
     # Solve OptimizationProblem
     start_pass!(log_loss)
-    return solve(prob, opt; optimization_args...)
+    args = _pass_optimization_args(opt, optimization_args, training_callback)
+    return solve(prob, opt; args...)
+end
+
+function _benchmark_solve_sequence(prob, opt, args_iter, log_loss, training_callback)
+    res = Ref{Any}()
+    for (_opt, args) in zip(opt, args_iter)
+        _res = benchmark_solve(prob, _opt, args, log_loss, training_callback)
+        prob = remake(prob, u0 = _trained_parameters(_res))
+        res[] = _res
+    end
+
+    return res[]
 end
 
 function benchmark_solve(
         prob,
         opt::AbstractVector,
         optimization_args::AbstractVector{<:AbstractVector},
-        log_loss
+        log_loss,
+        training_callback
     )
-    # Solve OptimizationProblem
-    res = Ref{Any}()
-    for (_opt, args) in zip(opt, optimization_args)
-        start_pass!(log_loss)
-        _res = solve(prob, _opt; args...)
-        prob = remake(prob, u0 = _trained_parameters(_res))
-        res[] = _res
-    end
-
-    return res[]
+    return _benchmark_solve_sequence(
+        prob, opt, optimization_args, log_loss, training_callback
+    )
 end
 
-function benchmark_solve(prob, opt::AbstractVector, optimization_args, log_loss)
-    # Solve OptimizationProblem
-    res = Ref{Any}()
-    for _opt in opt
-        start_pass!(log_loss)
-        _res = solve(prob, _opt; optimization_args...)
-        prob = remake(prob, u0 = _trained_parameters(_res))
-        res[] = _res
-    end
-
-    return res[]
+function benchmark_solve(
+        prob, opt::AbstractVector, optimization_args, log_loss, training_callback
+    )
+    return _benchmark_solve_sequence(
+        prob, opt, Iterators.repeated(optimization_args), log_loss, training_callback
+    )
 end
 
 function simulate_ensemble(

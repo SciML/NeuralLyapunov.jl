@@ -45,3 +45,22 @@ cases = [
     res = Optimization.solve(prob, Adam(T(0.01)); maxiters = 3)
     @test res.original_sol.objective < prob.f(prob.u0, prob.p)
 end
+
+@testset "Lyapunov-Net direct precision preservation ($name)" for (name, build_net) in (
+        ("AdditiveLyapunovNet", fp -> AdditiveLyapunovNet(NoOpLayer(); dim_ϕ = 1, fixed_point = fp)),
+        ("MultiplicativeLyapunovNet", fp -> MultiplicativeLyapunovNet(NoOpLayer(); fixed_point = fp)),
+    )
+    rng = StableRNG(0)
+
+    fp_big = [BigFloat("0.1"; precision = 128)]
+    net_big = build_net(fp_big)
+    ps_big, st_big = Lux.setup(rng, net_big)
+    @test only(first(net_big(fp_big, ps_big, st_big))) == 0
+    @test only(first(net_big([Float64(0.1)], ps_big, st_big))) > 0
+
+    fp_f64 = [0.1]
+    net_f64 = build_net(fp_f64)
+    ps_f64, st_f64 = Lux.setup(rng, net_f64)
+    @test only(first(net_f64(fp_f64, ps_f64, st_f64))) == 0
+    @test only(first(net_f64(Float32[0.1], ps_f64, st_f64))) > 0
+end
