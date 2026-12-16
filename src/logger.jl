@@ -85,8 +85,7 @@ end
     with_training_callback(optimization_args, training_callback)
 
 Return `optimization_args` with its `callback` replaced by one that first calls
-`training_callback` and then any user-supplied `callback`. A vector of argument vectors (one
-per optimization pass) is handled elementwise.
+`training_callback` and then any user-supplied `callback`.
 """
 function with_training_callback(optimization_args, training_callback)
     user_callback = nothing
@@ -104,10 +103,4 @@ function with_training_callback(optimization_args, training_callback)
     end
     push!(args, :callback => callback)
     return args
-end
-
-function with_training_callback(
-        optimization_args::AbstractVector{<:AbstractVector}, training_callback
-    )
-    return [with_training_callback(args, training_callback) for args in optimization_args]
 end
