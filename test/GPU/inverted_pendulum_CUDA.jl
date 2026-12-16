@@ -3,11 +3,14 @@ using OrdinaryDiffEqTsit5: Tsit5
 using ModelingToolkit: unbound_inputs
 using SciMLBase: ODEFunction, ODEInputFunction, ODEProblem, solve, symbolic_discretize
 using Lux, LuxCUDA, ComponentArrays
-using Boltz.Layers: ShiftTo, MLP, PeriodicEmbedding
+using Boltz.Layers: MLP
+using ADTypes: AutoZygote
 import Optimization
 using OptimizationOptimisers: Adam
 using StableRNGs, Random
 using Test, LinearAlgebra, ForwardDiff
+
+include(joinpath(@__DIR__, "..", "periodic_embedding.jl"))
 
 rng = StableRNG(0)
 Random.seed!(200)
@@ -33,11 +36,6 @@ upright_equilibrium = Float32[π, 0.0f0]
 
 ####################### Specify neural Lyapunov problem #######################
 
-# Define embedding layer that is periodic with period 2π with respect to θ
-# Note: RNG used doesn't matter since the embedding is deterministic
-periodic_embedding_layer = PeriodicEmbedding([1], Float32[2π])
-_ps, _st = Lux.setup(Random.default_rng(), periodic_embedding_layer)
-periodic_embedding(x) = first(periodic_embedding_layer(x, _ps, _st))
 fixed_point_embedded = periodic_embedding(upright_equilibrium)
 
 # Define neural network discretization
@@ -45,10 +43,9 @@ dim_state = length(bounds)
 dim_hidden = 20
 dim_phi = 10
 dim_u = 1
-u0 = Float32[0.0f0]
 chain = [
     Chain(
-        periodic_embedding_layer,
+        WrappedFunction(periodic_embedding),
         AdditiveLyapunovNet(
             MLP(dim_state + 1, (dim_hidden, dim_hidden, dim_hidden, dim_phi), tanh);
             dim_ϕ = dim_phi,
@@ -56,11 +53,11 @@ chain = [
         )
     ),
     Chain(
-        periodic_embedding_layer,
-        ShiftTo(
+        WrappedFunction(periodic_embedding),
+        # The policy vanishes at the fixed point
+        NeuralLyapunov.VanishAt(
             MLP(dim_state + 1, (dim_hidden, dim_hidden, dim_hidden, dim_u), tanh),
-            fixed_point_embedded,
-            u0
+            fixed_point_embedded
         )
     ),
 ]
@@ -68,11 +65,10 @@ chain = [
 const gpud = CUDADevice()
 ps, st = Lux.setup(rng, chain)
 ps = ps .|> ComponentArray |> gpud |> f32
-st = st |> gpud |> f32
 
 # Define neural network discretization
 strategy = QuasiRandomTraining(10000)
-discretization = PhysicsInformedNN(chain, strategy; init_params = ps, init_states = st)
+discretization = PhysicsInformedNN(chain, strategy; init_params = cpu_device()(ps))
 
 # Define neural Lyapunov structure and corresponding minimization condition
 structure = add_policy_search(NoAdditionalStructure(), dim_u)
@@ -101,18 +97,24 @@ spec = NeuralLyapunovSpecification(structure, minimization_condition, decrease_c
 ######################## Construct OptimizationProblem ########################
 
 sym_prob = symbolic_discretize(pde_system, discretization)
-prob = discretize(pde_system, discretization)
+# Train on the GPU, drawing new collocation points at every iteration
+prob = NeuralLyapunov.move_to_device(
+    discretize(pde_system, discretization; adtype = AutoZygote()), gpud
+)
+@test get_device_type(prob.u0) <: CUDADevice
+md = pinn_metadata(prob)
+resample = (state, loss) -> (resample!(state.p, md); false)
 
 ########################## Solve OptimizationProblem ##########################
 
-res = Optimization.solve(prob, Adam(1.0f-2); maxiters = 500)
-prob = Optimization.remake(prob; u0 = res.u)
-res = Optimization.solve(prob, Adam(1.0f-4); maxiters = 500)
+res = Optimization.solve(prob, Adam(1.0f-2); maxiters = 500, callback = resample)
+prob = Optimization.remake(prob; u0 = res.original_sol.u)
+res = Optimization.solve(prob, Adam(1.0f-4); maxiters = 500, callback = resample)
 
 ########################### Get numerical functions ###########################
 
-net = discretization.phi
-_θ = res.u.depvar
+net, _θ = get_network_and_parameters(prob, res)
+@test get_device_type(_θ) <: CUDADevice
 
 open_loop_pendulum_dynamics = ODEInputFunction(driven_pendulum)
 

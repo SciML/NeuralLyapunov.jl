@@ -82,6 +82,12 @@ run_tests(;
                     allowscalar(false)
                     test_device_evaluation(CuArray, x -> x isa CuArray)
                 end
+                @time @safetestset "CUDA test - Damped SHO" begin
+                    include(joinpath(@__DIR__, "GPU", "damped_sho_CUDA.jl"))
+                end
+                @time @safetestset "CUDA test - Inverted Pendulum" begin
+                    include(joinpath(@__DIR__, "GPU", "inverted_pendulum_CUDA.jl"))
+                end
                 return @time @safetestset "Benchmarking tool - CUDA" begin
                     include(joinpath(@__DIR__, "GPU", "benchmark_CUDA.jl"))
                 end

@@ -4,7 +4,7 @@ end
 
 function (φ::PINNOutput)(x::AbstractMatrix, θ)
     device = get_device(θ)
-    if device !== nothing && !(device isa CPUDevice)
+    if _is_accelerator(device)
         input_device = get_device(x)
         if device != input_device
             source = input_device isa CPUDevice ? convert(Array, x) : x
@@ -52,3 +52,13 @@ end
 _trained_parameters(u::AbstractVector) = u
 _trained_parameters(res::SciMLBase.PDENoTimeSolution) = res.original_sol.u
 _trained_parameters(res::SciMLBase.AbstractOptimizationSolution) = res.u
+
+# `prob` from `NeuralPDE.discretize`, with its initial parameters and collocation data moved
+# to `device`.
+function move_to_device(prob, device)
+    data = [
+        sym => device(getp(prob, sym)(prob)) for block in pinn_metadata(prob).blocks
+            for sym in (block.xs, block.w) if sym !== nothing
+    ]
+    return remake(prob; u0 = device(prob.u0), p = data)
+end

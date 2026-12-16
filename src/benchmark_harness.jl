@@ -20,15 +20,13 @@ Supplying a vector of `Pair`s in `optimization_args` will use the same arguments
 optimization pass, and supplying a vector of such vectors will use potentially different
 arguments for each optimization pass.
 
-`benchmark` trains on the CPU, so an
-`init_params` stored on a GPU (or other accelerator) throws an `ArgumentError`. The
-evaluation simulations can still run on the GPU by passing, e.g.,
-[`EnsembleGPUArray`](https://docs.sciml.ai/DiffEqGPU/stable/manual/ensemblegpuarray/) as
-`ensemble_alg`.
+To train on a GPU, supply an `init_params` stored on the GPU. The returned parameters `θ` are
+on the CPU either way. Where the evaluation simulations run is chosen separately, with
+`ensemble_alg` (e.g.,
+[`EnsembleGPUArray`](https://docs.sciml.ai/DiffEqGPU/stable/manual/ensemblegpuarray/)).
 
 When `init_params` is not provided, it is generated using `Lux.initialparameters`. In that
-case, the type of any
-floating point parameters is inferred from `simulation_time`, the system parameters, and the
+case, the type of any floating point parameters is inferred from `simulation_time`, the system parameters, and the
 bounds, in that order. If any of those are not floats (e.g., integers), the next is
 considered. If none are floats, `Float64` is used. This inference is important, since
 simulation fails when the output type of the dynamics differs from the type of the state
@@ -107,9 +105,12 @@ the user or generated automatically).
     endpoint is approximately the fixed point and `false` otherwise; defaults to
     `(x) -> ≈(x, fixed_point; atol=atol)`.
   - `atol`: absolute tolerance used in the default value for `endpoint_check`.
-  - `init_params`: initial parameters for the neural network, stored on the CPU; defaults
-    to `nothing`, in which case the initial parameters are generated using
-    `Lux.initialparameters` and `rng`.
+  - `init_params`: initial parameters for the neural network; training runs on the device
+    they are stored on. Defaults to `nothing`, in which case the initial parameters are
+    generated on the CPU using `Lux.initialparameters` and `rng`.
+  - `adtype`: automatic differentiation backend for the training loss, passed to
+    `NeuralPDE.discretize`; defaults to `nothing`, which uses `AutoZygote()` when training
+    on an accelerator and NeuralPDE's default on the CPU.
   - `rng`: random number generator used to generate initial parameters, as well as in the
     default sampling algorithm; defaults to a `StableRNG` with seed `0`.
 
@@ -164,6 +165,7 @@ function benchmark(
         endpoint_check = nothing,
         classifier = (V, V̇, x) -> V̇ < zero(V̇),
         init_params = nothing,
+        adtype = nothing,
         rng = StableRNG(0),
         sample_alg = LatinHypercubeSample(rng),
         ensemble_alg = EnsembleDistributed(),
@@ -258,6 +260,7 @@ function benchmark(
         ode_solver_args,
         endpoint_check,
         init_params,
+        adtype,
         ensemble_alg,
         log_frequency,
         logger
@@ -285,6 +288,7 @@ function benchmark(
         atol = 1.0e-6,
         endpoint_check = nothing,
         init_params = nothing,
+        adtype = nothing,
         rng = StableRNG(0),
         sample_alg = LatinHypercubeSample(rng),
         ensemble_alg = EnsembleDistributed(),
@@ -365,6 +369,7 @@ function benchmark(
         ode_solver_args,
         endpoint_check,
         init_params,
+        adtype,
         ensemble_alg,
         log_frequency,
         logger
@@ -391,15 +396,22 @@ function _benchmark(
         ode_solver_args,
         endpoint_check,
         init_params,
+        adtype,
         ensemble_alg,
         log_frequency,
         logger
     )
-    check_host_params(init_params)
-
     # Construct OptimizationProblem
-    discretization = PhysicsInformedNN(chain, strategy; init_params)
-    opt_prob = discretize(pde_system, discretization)
+    device = get_device(init_params)
+    on_accelerator = _is_accelerator(device)
+    if adtype === nothing && on_accelerator
+        adtype = DifferentiationInterface.AutoZygote()
+    end
+    discretization = PhysicsInformedNN(chain, strategy; init_params = cpud(init_params))
+    opt_prob = discretize(pde_system, discretization; adtype)
+    if on_accelerator
+        opt_prob = move_to_device(opt_prob, device)
+    end
 
     # Solve OptimizationProblem
     log_loss = LossLoggingCallback(logger, log_frequency)
@@ -600,17 +612,6 @@ function simulate_ensemble(
     actual = endpoint_check.(endpoints)
 
     return (; endpoints, actual, predicted, evaluation_time)
-end
-
-function check_host_params(init_params)
-    device = get_device_type(init_params)
-    device === Nothing || device <: CPUDevice || throw(
-        ArgumentError(
-            "`init_params` is stored on a $(device), but `benchmark` trains on the CPU. \
-            Move `init_params` to the CPU, e.g., with `cpu_device()(init_params)`."
-        )
-    )
-    return nothing
 end
 
 function get_init_params(chain, rng)

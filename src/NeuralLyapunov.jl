@@ -23,7 +23,7 @@ import SciMLBase
 using SciMLBase: ODEFunction, ODEInputFunction, ODEProblem, solve, EnsembleProblem,
     EnsembleDistributed, remake
 import Base.show
-using SymbolicIndexingInterface: SymbolCache, variable_symbols, getsym, ProblemState
+using SymbolicIndexingInterface: SymbolCache, variable_symbols, getp, getsym, ProblemState
 using NeuralPDE: PhysicsInformedNN, discretize, pinn_metadata, resample!
 import NeuralPDE
 using OrdinaryDiffEqTsit5: AutoTsit5
@@ -31,7 +31,7 @@ using OrdinaryDiffEqRosenbrock: Rosenbrock23
 import LuxCore
 using LuxCore: AbstractLuxWrapperLayer
 using Lux: Chain, Parallel, NoOpLayer, WrappedFunction, f16, f32, f64
-using MLDataDevices: CPUDevice, cpu_device, get_device, get_device_type
+using MLDataDevices: CPUDevice, cpu_device, get_device
 using StableRNGs: StableRNG
 using QuasiMonteCarlo: sample, LatinHypercubeSample
 using DataFrames: DataFrame
@@ -50,11 +50,11 @@ function _single_partial_jacobian(f, x)
     return DifferentiationInterface.jacobian(f, _single_partial_backend, x)
 end
 
+_is_accelerator(device) = !(device === nothing || device isa CPUDevice)
+
 # Wide nested duals overflow the GPU shared-memory tiles of GPUArrays' matrix multiply.
 function _default_jacobian(θ)
-    device = get_device(θ)
-    on_accelerator = device !== nothing && !(device isa CPUDevice)
-    return on_accelerator ? _single_partial_jacobian : _forward_jacobian
+    return _is_accelerator(get_device(θ)) ? _single_partial_jacobian : _forward_jacobian
 end
 
 include("conditions_specification.jl")
