@@ -1,6 +1,7 @@
-# `x -> model(x) - model(x0)`. `PhysicsInformedNN` evaluates networks without layer state,
-# and Enzyme on Julia 1.10 rejects numbers or arrays held by a layer, so `isbits`
-# coordinates are stored as a type parameter.
+# `x -> model(x) - model(x0)`, with `x0` converted to the precision of `x`, so that the output
+# has that precision and is exactly zero at the fixed point. `PhysicsInformedNN` evaluates
+# networks without layer state, and Enzyme on Julia 1.10 rejects numbers or arrays held by a
+# layer, so `isbits` coordinates are stored as a type parameter.
 struct VanishAt{x0, M, R} <: AbstractLuxWrapperLayer{:model}
     model::M
     ref::R
@@ -11,37 +12,16 @@ function VanishAt(model, x0::AbstractVector)
     if isbits(coords)
         return VanishAt{coords, typeof(model), Nothing}(model, nothing)
     end
-    return VanishAt{nothing, typeof(model), Vector{eltype(x0)}}(model, collect(x0))
+    return VanishAt{nothing, typeof(model), typeof(coords)}(model, coords)
 end
 
-function _preserving_eltype(::Type{Tx}, coords) where {Tx}
-    all(c -> convert(Tx, c) == c, coords) && return Tx
-    Tc = mapreduce(typeof, promote_type, coords)
-    Tp = promote_type(Tx, float(Tc))
-    all(c -> convert(Tp, c) == c, coords) && return Tp
-    return promote_type(Tx, BigFloat)
-end
-
-@generated function _tuple_ref_eltype(::Val{x0}, ::Type{Tx}) where {x0, Tx}
-    return :($(_preserving_eltype(Tx, x0)))
-end
-
-function _reference_input(s::VanishAt{nothing}, x)
-    Tref = _preserving_eltype(float(eltype(x)), s.ref)
-    if eltype(s.ref) === Tref
-        return s.ref
-    end
-    return Tref[convert(Tref, c) for c in s.ref]
-end
-
-function _reference_input(s::VanishAt{x0}, x) where {x0}
-    Tref = _tuple_ref_eltype(Val(x0), float(eltype(x)))
-    return collect(map(Base.Fix1(convert, Tref), x0))
-end
+_coordinates(::VanishAt{x0}) where {x0} = x0
+_coordinates(s::VanishAt{nothing}) = s.ref
 
 function (s::VanishAt)(x::AbstractMatrix, ps, st)
     device = something(get_device(x), identity)
-    ϕ0, st = s.model(device(_reference_input(s, x)), ps, st)
+    x0 = collect(map(Base.Fix1(convert, float(eltype(x))), _coordinates(s)))
+    ϕ0, st = s.model(device(x0), ps, st)
     ϕx, st = s.model(x, ps, st)
     return ϕx .- ϕ0, st
 end
