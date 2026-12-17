@@ -81,6 +81,7 @@ run_tests(;
                     include(joinpath(@__DIR__, "GPU", "device_evaluation.jl"))
                     allowscalar(false)
                     test_device_evaluation(CuArray, x -> x isa CuArray)
+                    test_float64_training(CuArray, x -> x isa CuArray)
                 end
                 @time @safetestset "CUDA test - Damped SHO" begin
                     include(joinpath(@__DIR__, "GPU", "damped_sho_CUDA.jl"))

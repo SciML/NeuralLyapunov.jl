@@ -21,7 +21,7 @@ _coordinates(s::VanishAt{nothing}) = s.ref
 function (s::VanishAt)(x::AbstractMatrix, ps, st)
     device = something(get_device(x), identity)
     x0 = collect(map(Base.Fix1(convert, float(eltype(x))), _coordinates(s)))
-    ϕ0, st = s.model(device(x0), ps, st)
+    ϕ0, st = s.model(_to_device(device, x0), ps, st)
     ϕx, st = s.model(x, ps, st)
     return ϕx .- ϕ0, st
 end

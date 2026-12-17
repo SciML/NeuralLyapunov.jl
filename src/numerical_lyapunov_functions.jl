@@ -12,12 +12,13 @@ the same device (e.g., CPU or GPU) as they are passed in. If `θ` is on the GPU,
 ensure that `dynamics` can operate on GPU arrays (e.g., be careful about scalar indexing).
 
 # Positional Arguments
-  - `phi`: the neural network, represented as `phi(x, θ)` if the neural network has a single
-    output, or a `Vector` of the same with one entry per neural network output.
-  - `θ`: the parameters of the neural network; If the neural network has multiple outputs,
-    `θ[:φ1]` should be the parameters of the first neural network output, `θ[:φ2]` the
-    parameters of the second (if there are multiple), and so on. If the neural network has a
-    single output, `θ` should be the parameters of the network.
+  - `phi`: the neural network, represented as a `Vector` of functions `phi[i](x, θ[:φi])`
+    with one entry per neural network output, as returned by
+    [`get_network_and_parameters`](@ref). A network with a single output can also be given
+    as one function `phi(x, θ)`.
+  - `θ`: the parameters of the neural network; if `phi` is a `Vector`, `θ[:φ1]` should be
+    the parameters of the first neural network output, `θ[:φ2]` the parameters of the second
+    (if there are multiple), and so on. If `phi` is a function, `θ` is passed to it as is.
   - `structure`: a [`NeuralLyapunovStructure`](@ref) representing the structure of the
     neural Lyapunov function.
   - `dynamics`: the system dynamics, as a function `ẋ = f(x[, u], p, t)`.

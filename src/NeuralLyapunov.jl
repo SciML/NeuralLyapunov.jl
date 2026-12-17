@@ -11,6 +11,7 @@ that provide additional formulations.
 """
 module NeuralLyapunov
 
+import ChainRulesCore
 import DifferentiationInterface
 import ForwardDiff
 using LinearAlgebra: I, dot, ⋅, checksquare
@@ -24,7 +25,7 @@ using SciMLBase: ODEFunction, ODEInputFunction, ODEProblem, solve, EnsembleProbl
     EnsembleDistributed, remake
 import Base.show
 using SymbolicIndexingInterface: SymbolCache, variable_symbols, getp, getsym, ProblemState
-using NeuralPDE: PhysicsInformedNN, discretize, pinn_metadata, resample!
+using NeuralPDE: PhysicsInformedNN, discretize, pinn_metadata, resample!, resamples
 import NeuralPDE
 using OrdinaryDiffEqTsit5: AutoTsit5
 using OrdinaryDiffEqRosenbrock: Rosenbrock23
@@ -51,6 +52,13 @@ function _single_partial_jacobian(f, x)
 end
 
 _is_accelerator(device) = !(device === nothing || device isa CPUDevice)
+
+# `device(x)` with the element type of `x`, which device adaptors reduce to `Float32` by default.
+function _to_device(device, x::AbstractArray)
+    y = device(x)
+    return eltype(y) === eltype(x) ? y : copyto!(similar(y, eltype(x)), x)
+end
+ChainRulesCore.@non_differentiable _to_device(::Any, ::AbstractArray)
 
 # Wide nested duals overflow the GPU shared-memory tiles of GPUArrays' matrix multiply.
 function _default_jacobian(θ)

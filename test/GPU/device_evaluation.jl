@@ -1,7 +1,12 @@
+using ADTypes: AutoZygote
 using ForwardDiff: gradient, hessian
-using Lux: Chain, Dense, WrappedFunction
+using Lux: Chain, Dense, WrappedFunction, f64, initialparameters
+using MLDataDevices: get_device
 using NeuralLyapunov
-using NeuralPDE: GridTraining, PhysicsInformedNN, discretize
+using NeuralPDE: GridTraining, PhysicsInformedNN, StochasticTraining, discretize
+using OptimizationOptimisers: Adam
+using SciMLBase: solve
+using StableRNGs: StableRNG
 using Test
 
 function device_network(f, structure, chain, weights, device)
@@ -83,5 +88,33 @@ function test_device_evaluation(device, on_device)
             @test hessian(V, fixed_point) ≈ [2.0 0.0; 0.0 2.0]
             @test hessian(V̇, fixed_point) ≈ [0.0 0.0; 0.0 -4.0]
         end
+    end
+end
+
+function test_float64_training(device, on_device)
+    return @testset "Float64 training on the device" begin
+        fixed_point = [0.1, 0.0]
+        chain = AdditiveLyapunovNet(Dense(2 => 3, tanh); dim_ϕ = 3, fixed_point)
+        spec = NeuralLyapunovSpecification(
+            NoAdditionalStructure(), DontCheckNonnegativity(), AsymptoticStability()
+        )
+        pde = NeuralLyapunovPDESystem(
+            (x, p, t) -> fixed_point .- x, [-2.0, -2.0], [2.0, 2.0], spec;
+            fixed_point, name = :float64_training
+        )
+        disc = PhysicsInformedNN(
+            chain, StochasticTraining(16); init_params = f64(initialparameters(StableRNG(0), chain))
+        )
+        host = discretize(pde, disc; adtype = AutoZygote())
+        prob = NeuralLyapunov.move_to_device(host, get_device(device(host.u0)))
+        @test on_device(prob.u0)
+        @test Array(prob.u0) == host.u0
+        # Float32 collocation points would change the loss by a relative 1e-8 or more
+        @test prob.f(prob.u0, prob.p) ≈ host.f(host.u0, host.p) rtol = 1.0e-12
+
+        res = solve(prob, Adam(0.01); maxiters = 2, wrap = Val(false))
+        phi, params = get_network_and_parameters(prob, res)
+        @test eltype(params.φ1) == Float64
+        @test Array(phi[1](device(fixed_point), params.φ1)) == [0.0]
     end
 end

@@ -45,17 +45,20 @@ each `solve` so that training with several optimizers in sequence produces one c
 loss history. Repeated callbacks for an iteration that has already been seen (e.g., the
 final callback that OptimizationOptimisers issues with `save_best = true`, or the initial
 iteration `0` that Optim.jl reports at the start of a pass) are ignored.
+
+Some solvers (e.g., NLopt) leave `state.iter` at `0`. Their callbacks are counted instead.
 """
 mutable struct LossLoggingCallback{L <: NeuralLyapunovBenchmarkLogger}
     logger::L
     log_frequency::Int
     pass_offset::Int
     pass_iterations::Int
+    uncounted_calls::Int
     last_iteration::Int
 end
 
 function LossLoggingCallback(logger, log_frequency)
-    return LossLoggingCallback(logger, log_frequency, 0, 0, typemin(Int))
+    return LossLoggingCallback(logger, log_frequency, 0, 0, 0, typemin(Int))
 end
 
 """
@@ -67,40 +70,54 @@ counted after the last iteration of the previous pass.
 function start_pass!(cb::LossLoggingCallback)
     cb.pass_offset += cb.pass_iterations
     cb.pass_iterations = 0
+    cb.uncounted_calls = 0
     return cb
 end
 
 function (cb::LossLoggingCallback)(state, loss)
-    iteration = cb.pass_offset + state.iter
-    iteration > cb.last_iteration || return false
-    cb.last_iteration = iteration
-    cb.pass_iterations = max(cb.pass_iterations, state.iter)
-    if iteration % cb.log_frequency == 0
-        log_loss!(cb.logger, loss, iteration)
-    end
+    log_iteration!(cb, state, loss)
     return false
 end
 
 """
-    with_training_callback(optimization_args, training_callback)
+    log_iteration!(cb::LossLoggingCallback, state, loss)
 
-Return `optimization_args` with its `callback` replaced by one that first calls
-`training_callback` and then any user-supplied `callback`.
+Record `loss` as described in `LossLoggingCallback` and return whether `state`
+starts a new training iteration.
 """
-function with_training_callback(optimization_args, training_callback)
-    user_callback = nothing
-    args = Pair{Symbol, Any}[]
-    for (k, v) in optimization_args
-        if Symbol(k) === :callback
-            user_callback = v
-        else
-            push!(args, Symbol(k) => v)
-        end
+function log_iteration!(cb::LossLoggingCallback, state, loss)
+    pass_iteration = state.iter
+    if iszero(pass_iteration)
+        pass_iteration = cb.uncounted_calls
+        cb.uncounted_calls += 1
     end
-    callback = function (state, loss, rest...)
-        training_callback(state, loss)
-        return user_callback === nothing ? false : user_callback(state, loss, rest...)
+    iteration = cb.pass_offset + pass_iteration
+    iteration > cb.last_iteration || return false
+    cb.last_iteration = iteration
+    cb.pass_iterations = max(cb.pass_iterations, pass_iteration)
+    if iteration % cb.log_frequency == 0
+        log_loss!(cb.logger, loss, iteration)
     end
-    push!(args, :callback => callback)
+    return true
+end
+
+"""
+    with_training_callback(optimization_args, log_loss, redraw!)
+
+Return `optimization_args` with its `callback` replaced by one that logs the loss with
+`log_loss::LossLoggingCallback`, then calls any user-supplied `callback`, and finally calls
+`redraw!(state)` to draw new collocation points. Points are redrawn once per iteration, and
+not after the user's callback stops the solve, so that callback sees the points at which
+`loss` was evaluated.
+"""
+function with_training_callback(optimization_args, log_loss, redraw!)
+    args = Dict{Symbol, Any}(pairs((; optimization_args...)))
+    user_callback = pop!(args, :callback, Returns(false))
+    args[:callback] = function (state, loss, rest...)
+        new_iteration = log_iteration!(log_loss, state, loss)
+        stop = user_callback(state, loss, rest...)
+        new_iteration && stop !== true && redraw!(state)
+        return stop
+    end
     return args
 end

@@ -129,9 +129,9 @@ end
     dim_output = dim_phi + dim_u
     chain = [
         Chain(
-            WrappedFunction(periodic_embedding),
-            MLP(dim_state + 1, (dim_hidden, dim_hidden, 1), tanh)
-        ) for _ in 1:dim_output
+                WrappedFunction(periodic_embedding),
+                MLP(dim_state + 1, (dim_hidden, dim_hidden, 1), tanh)
+            ) for _ in 1:dim_output
     ]
     ps, st = Lux.setup(StableRNG(0), chain)
 
@@ -261,9 +261,9 @@ end
     dim_output = 2
     chain = [
         Chain(
-            WrappedFunction(periodic_embedding),
-            MLP(dim_state + 1, (dim_hidden, dim_hidden, 1), tanh)
-        ) for _ in 1:dim_output
+                WrappedFunction(periodic_embedding),
+                MLP(dim_state + 1, (dim_hidden, dim_hidden, 1), tanh)
+            ) for _ in 1:dim_output
     ]
 
     # Define neural network discretization
@@ -359,9 +359,9 @@ end
     dim_output = dim_phi + dim_u
     chain = [
         Chain(
-            WrappedFunction(periodic_embedding),
-            MLP(dim_state + 1, (dim_hidden, dim_hidden, 1), tanh)
-        ) for _ in 1:dim_output
+                WrappedFunction(periodic_embedding),
+                MLP(dim_state + 1, (dim_hidden, dim_hidden, 1), tanh)
+            ) for _ in 1:dim_output
     ]
     ps, st = Lux.setup(StableRNG(0), chain)
     ps = ps |> f64
@@ -537,4 +537,79 @@ end
     @test shared_opt.seen_maxiters[] == 2
     @test size(out_shared_args.data, 1) == 4
     @test out_shared_args.training_losses.Iteration == 1:2
+end
+
+decay(x, p, t) = -x
+decay_spec(structure) = NeuralLyapunovSpecification(
+    structure, DontCheckNonnegativity(), AsymptoticStability()
+)
+function decay_benchmark(chain, strategy, opt; dim = 1, dim_output = 1, kwargs...)
+    structure = dim_output == 1 ? NoAdditionalStructure() : NonnegativeStructure(dim_output)
+    return benchmark(
+        decay, fill(-1.0, dim), fill(1.0, dim), decay_spec(structure), chain, strategy, opt;
+        n = 4, simulation_time = 1.0, ensemble_alg = EnsembleSerial(), kwargs...
+    )
+end
+
+# NeuralPDE's wrapped solution would hold 100^6 evaluation points per network
+@testset "Six-state benchmarking" begin
+    out = decay_benchmark(
+        Dense(6 => 1, tanh), StochasticTraining(4), Adam(); dim = 6,
+        optimization_args = (; maxiters = 2), log_frequency = 1
+    )
+    @test size(out.data, 1) == 4
+    @test out.training_losses.Iteration == 1:2
+end
+
+@testset "Trained parameters as initial parameters" for chain in (
+        [Dense(1 => 1, tanh), Chain(Dense(1 => 3, tanh), Dense(3 => 1))], Dense(1 => 2, tanh),
+    )
+    run(; kwargs...) = decay_benchmark(
+        chain, GridTraining(0.5), CallbackFreeTestOptimizer(); dim_output = 2, kwargs...
+    )
+    θ = run().θ
+    doubled = map(x -> 2 .* x, θ)
+    @test run(; init_params = θ).θ == θ
+    @test run(; init_params = doubled).θ == doubled
+end
+
+# Records the loss at each evaluation; its callback state has no parameters or iteration
+struct MinimalStateTestOptimizer
+    losses::Vector{Float64}
+end
+SciMLBase.allowscallback(::MinimalStateTestOptimizer) = true
+SciMLBase.requiresbounds(::MinimalStateTestOptimizer) = false
+SciMLBase.allowsbounds(::MinimalStateTestOptimizer) = false
+
+function SciMLBase.__solve(
+        prob::SciMLBase.OptimizationProblem, opt::MinimalStateTestOptimizer;
+        callback, maxiters, kwargs...
+    )
+    for _ in 1:maxiters
+        push!(opt.losses, prob.f(prob.u0, prob.p))
+        callback((; iter = 0, u = prob.u0, p = nothing), last(opt.losses))
+    end
+    cache = Optimization.OptimizationCache(prob, opt; maxiters, kwargs...)
+    return SciMLBase.build_solution(cache, opt, copy(prob.u0), last(opt.losses))
+end
+
+@testset "Resampling" begin
+    optimization_args = (; maxiters = 4)
+    train(strategy, opt) = decay_benchmark(
+        Dense(1 => 1, tanh), strategy, opt; optimization_args, log_frequency = 1
+    )
+
+    opt = MinimalStateTestOptimizer(Float64[])
+    out = train(StochasticTraining(4), opt)
+    @test allunique(opt.losses)
+    @test out.training_losses.Iteration == 0:3
+    @test out.training_losses.Loss == opt.losses
+
+    opt = MinimalStateTestOptimizer(Float64[])
+    train(GridTraining(0.5), opt)
+    @test allequal(opt.losses)
+
+    @test_logs (:warn, r"does not support callbacks") match_mode = :any train(
+        StochasticTraining(4), CallbackFreeTestOptimizer()
+    )
 end

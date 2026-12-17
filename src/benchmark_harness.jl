@@ -48,13 +48,16 @@ the user or generated automatically).
     when `dynamics isa System`, then use `bounds`.
   - `spec`: a [`NeuralLyapunovSpecification`](@ref) defining the Lyapunov function
     structure, as well as the minimization and decrease conditions.
-  - `chain`: a vector of Lux/Flux chains with a d-dimensional input and a 1-dimensional
-    output corresponding to each of the dependent variables, where d is the length of
-    `bounds` or `lb` and `ub`. Note that this specification respects the order of the
-    dependent variables as specified in the PDESystem. Flux chains will be converted to Lux
-    internally by NeuralPDE using `NeuralPDE.adapt(FromFluxAdaptor(false, false), chain)`.
+  - `chain`: a vector of Lux chains with a d-dimensional input and a 1-dimensional output
+    corresponding to each of the dependent variables, where d is the length of `bounds` or
+    `lb` and `ub`, or a single Lux chain with one output per dependent variable. Note that
+    this specification respects the order of the dependent variables as specified in the
+    PDESystem. Chains must not have layer state. Convert Flux chains with
+    `Lux.FromFluxAdaptor` first.
   - `strategy`: determines which training strategy will be used. See the NeuralPDE Training
-    Strategy documentation for more details.
+    Strategy documentation for more details. `QuadratureTraining` needs a fixed-node rule,
+    e.g., `QuadratureTraining(; quadrature_alg = GaussLegendre(n = 30))` with `GaussLegendre`
+    from Integrals.jl.
   - `opt`: optimizer to use in training the neural Lyapunov function.
 
 # Keyword Arguments
@@ -82,13 +85,14 @@ the user or generated automatically).
     used, unless overridden here; if not provided here and cannot be inferred,
     `[:param1, :param2, ...]` will be used.
   - `optimization_args`: arguments to be passed into the optimization solver, as a vector of
-    `Pair`s. For more information, see the
+    `Pair`s or a `NamedTuple`. For more information, see the
     [Optimization.jl docs](https://docs.sciml.ai/Optimization/stable/API/solve/).
   - `log_frequency`: frequency (in iterations) at which to log the training loss; defaults
     to `50`. For optimizers with `SciMLBase.allowscallback(opt) == true`, the loss is
-    recorded by an Optimization.jl callback, which also draws new collocation points with
-    `NeuralPDE.resample!` at every iteration (a no-op for training strategies that do not
-    resample) and is called before any `callback` supplied in `optimization_args`.
+    recorded by an Optimization.jl callback, which then calls any `callback` supplied in
+    `optimization_args` and draws new collocation points with `NeuralPDE.resample!` (a no-op
+    for training strategies that do not resample). Other optimizers train on one fixed set
+    of collocation points.
   - `simulation_time`: simulation end time for checking if trajectory from a point reaches
     equilibrium
   - `ode_solver`: differential equation solver used in simulating the system for evaluation.
@@ -106,7 +110,8 @@ the user or generated automatically).
     `(x) -> ≈(x, fixed_point; atol=atol)`.
   - `atol`: absolute tolerance used in the default value for `endpoint_check`.
   - `init_params`: initial parameters for the neural network; training runs on the device
-    they are stored on. Defaults to `nothing`, in which case the initial parameters are
+    they are stored on. The `θ` returned by an earlier `benchmark` of the same `chain` can be
+    used to continue training. Defaults to `nothing`, in which case the initial parameters are
     generated on the CPU using `Lux.initialparameters` and `rng`.
   - `adtype`: automatic differentiation backend for the training loss, passed to
     `NeuralPDE.discretize`; defaults to `nothing`, which uses `AutoZygote()` when training
@@ -141,7 +146,8 @@ the user or generated automatically).
   - `training_losses`: a `DataFrame` containing the training losses logged during training,
     with columns:
     - "Iteration": training iteration at which the loss was logged: the iteration
-      reported by the optimizer (`state.iter` in the Optimization.jl callback), counted
+      reported by the optimizer (`state.iter` in the Optimization.jl callback), or the
+      number of earlier callbacks for optimizers that do not report one, counted
       continuously across optimization passes when `opt` is a vector.
     - "Loss": the full weighted training loss at that iteration.
     Optimization passes whose optimizer does not support callbacks
@@ -407,7 +413,8 @@ function _benchmark(
     if adtype === nothing && on_accelerator
         adtype = DifferentiationInterface.AutoZygote()
     end
-    discretization = PhysicsInformedNN(chain, strategy; init_params = cpud(init_params))
+    init_params = _network_init_params(chain, cpud(init_params))
+    discretization = PhysicsInformedNN(chain, strategy; init_params)
     opt_prob = discretize(pde_system, discretization; adtype)
     if on_accelerator
         opt_prob = move_to_device(opt_prob, device)
@@ -415,15 +422,7 @@ function _benchmark(
 
     # Solve OptimizationProblem
     log_loss = LossLoggingCallback(logger, log_frequency)
-    md = pinn_metadata(opt_prob)
-    training_callback = function (state, loss)
-        log_loss(state, loss)
-        resample!(state.p, md)
-        return false
-    end
-    training = @timed benchmark_solve(
-        opt_prob, opt, optimization_args, log_loss, training_callback
-    )
+    training = @timed benchmark_solve(opt_prob, opt, optimization_args, log_loss)
     training_time = training.time
 
     # Get parameters from optimization result
@@ -524,25 +523,31 @@ function _benchmark(
     )
 end
 
-function _pass_optimization_args(opt, optimization_args, training_callback)
-    return if SciMLBase.allowscallback(opt)
-        with_training_callback(optimization_args, training_callback)
-    else
-        optimization_args
+function _pass_optimization_args(prob, opt, optimization_args, log_loss)
+    md = pinn_metadata(prob)
+    if SciMLBase.allowscallback(opt)
+        # Some solvers leave the parameters out of the callback state
+        redraw!(state) = resample!(something(state.p, prob.p), md)
+        return with_training_callback(optimization_args, log_loss, redraw!)
     end
+    if resamples(md.disc.strategy)
+        @warn "$(nameof(typeof(opt))) does not support callbacks, so it trains on one fixed \
+        set of collocation points instead of resampling them at every iteration."
+    end
+    return optimization_args
 end
 
-function benchmark_solve(prob, opt, optimization_args, log_loss, training_callback)
-    # Solve OptimizationProblem
+function benchmark_solve(prob, opt, optimization_args, log_loss)
     start_pass!(log_loss)
-    args = _pass_optimization_args(opt, optimization_args, training_callback)
-    return solve(prob, opt; args...)
+    args = _pass_optimization_args(prob, opt, optimization_args, log_loss)
+    # A wrapped solution evaluates the networks on a grid exponential in the state dimension
+    return solve(prob, opt; wrap = Val(false), args...)
 end
 
-function _benchmark_solve_sequence(prob, opt, args_iter, log_loss, training_callback)
+function _benchmark_solve_sequence(prob, opt, args_iter, log_loss)
     res = Ref{Any}()
     for (_opt, args) in zip(opt, args_iter)
-        _res = benchmark_solve(prob, _opt, args, log_loss, training_callback)
+        _res = benchmark_solve(prob, _opt, args, log_loss)
         prob = remake(prob, u0 = _trained_parameters(_res))
         res[] = _res
     end
@@ -554,19 +559,18 @@ function benchmark_solve(
         prob,
         opt::AbstractVector,
         optimization_args::AbstractVector{<:AbstractVector},
-        log_loss,
-        training_callback
+        log_loss
     )
     return _benchmark_solve_sequence(
-        prob, opt, optimization_args, log_loss, training_callback
+        prob, opt, optimization_args, log_loss
     )
 end
 
 function benchmark_solve(
-        prob, opt::AbstractVector, optimization_args, log_loss, training_callback
+        prob, opt::AbstractVector, optimization_args, log_loss
     )
     return _benchmark_solve_sequence(
-        prob, opt, Iterators.repeated(optimization_args), log_loss, training_callback
+        prob, opt, Iterators.repeated(optimization_args), log_loss
     )
 end
 

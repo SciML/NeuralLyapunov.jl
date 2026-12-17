@@ -76,3 +76,10 @@ end
     @test phi[1](Float32[0.1, 0.0], θ.φ1) == Float32[0.0]
     @test eltype(phi[1](Float32[0.1, 0.0], θ.φ1)) == Float32
 end
+
+@testset "Device transfer keeps the element type ($T)" for T in (Float32, Float64)
+    x = T[0.1, 0.2]
+    moved = NeuralLyapunov._to_device(f32, x)
+    @test moved == x
+    @test eltype(moved) == T
+end

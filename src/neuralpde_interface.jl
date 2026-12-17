@@ -34,6 +34,10 @@ network evaluates inputs on the parameters' device.
   - `res`: the trained parameters, given as the solution returned by `solve(prob, ...)` (a
     `PDENoTimeSolution` or `OptimizationSolution`) or as a flat parameter vector of the same
     layout as `prob.u0`.
+
+`solve` returns a `PDENoTimeSolution`, which evaluates every network on a grid with
+`eval_points` points (100 by default) in each state dimension. With more than three states,
+pass `wrap = Val(false)` to `solve` to get an `OptimizationSolution` without that grid.
 """
 function get_network_and_parameters(prob::SciMLBase.OptimizationProblem, res)
     md = pinn_metadata(prob)
@@ -57,8 +61,18 @@ _trained_parameters(res::SciMLBase.AbstractOptimizationSolution) = res.u
 # to `device`.
 function move_to_device(prob, device)
     data = [
-        sym => device(getp(prob, sym)(prob)) for block in pinn_metadata(prob).blocks
+        sym => _to_device(device, getp(prob, sym)(prob)) for block in pinn_metadata(prob).blocks
             for sym in (block.xs, block.w) if sym !== nothing
     ]
-    return remake(prob; u0 = device(prob.u0), p = data)
+    return remake(prob; u0 = _to_device(device, prob.u0), p = data)
+end
+
+# `init_params` in the layout `PhysicsInformedNN` takes, given either that layout or the
+# parameters returned by `get_network_and_parameters`. A single chain with several outputs
+# has the same parameter vector under every key.
+function _network_init_params(chain, init_params)
+    init_params isa NamedTuple || return init_params
+    ks = keys(init_params)
+    ks == ntuple(i -> Symbol(:φ, i), length(ks)) || return init_params
+    return chain isa AbstractVector ? collect(values(init_params)) : first(init_params)
 end
