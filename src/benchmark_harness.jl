@@ -18,7 +18,8 @@ first optimizer will be used, then the problem will be remade with the result of
 optimization as the initial guess. Then, the second optimizer will be used, and so on.
 Supplying one set of arguments in `optimization_args` (a vector of `Pair`s or a `NamedTuple`)
 will use the same arguments for each optimization pass, and supplying a vector of such sets
-will use potentially different arguments for each optimization pass.
+will use potentially different arguments for each optimization pass; it must have one set for
+each optimizer.
 
 To train on a GPU, supply an `init_params` stored on the GPU. The returned parameters `θ` are
 on the CPU either way. Where the evaluation simulations run is chosen separately, with
@@ -407,6 +408,10 @@ function _benchmark(
         adtype = DifferentiationInterface.AutoZygote()
     end
     init_params = _network_init_params(chain, cpud(init_params))
+    if strategy isa QuasiRandomTraining && !strategy.resampling && strategy.minibatch > 1
+        @warn "NeuralPDE ignores `minibatch` for PDEs, so training uses one fixed set of \
+        collocation points. Use `resampling = true` to draw new points at every iteration."
+    end
     discretization = PhysicsInformedNN(chain, strategy; init_params)
     opt_prob = match_parameter_precision(
         discretize(pde_system, discretization; adtype), pde_system.ps
@@ -438,12 +443,9 @@ function _benchmark(
     )
 
     if neural_controller(spec.structure)
-        # The simulation needs a control input with the precision of the state
-        control_fixed_point = _with_precision(T, fixed_point)
-        f = let _f = f,
-                u = get_policy(phi, θ, spec.structure; fixed_point = control_fixed_point)
-
-            ODEFunction((x, _p, t) -> _f(x, u(x), _p, t))
+        f = let _f = f, u = get_policy(phi, θ, spec.structure; fixed_point)
+            # The solver needs a derivative with the precision of the state
+            ODEFunction((x, _p, t) -> _f(x, eltype(x).(u(x)), _p, t))
         end
     end
 
@@ -528,8 +530,8 @@ end
 function _pass_optimization_args(prob, opt, optimization_args, log_loss)
     md = pinn_metadata(prob)
     if SciMLBase.allowscallback(opt)
-        # Some solvers leave the parameters out of the callback state
-        redraw!(state) = resample!(something(state.p, prob.p), md)
+        # Some solvers leave the parameters out of the callback state, or pass only `u`
+        redraw!(state) = resample!(something(_state_property(state, :p), prob.p), md)
         return with_training_callback(optimization_args, log_loss, redraw!)
     end
     if resamples(md.disc.strategy)
@@ -558,22 +560,20 @@ function _benchmark_solve_sequence(prob, opt, args_iter, log_loss)
 end
 
 function benchmark_solve(
-        prob,
-        opt::AbstractVector,
-        optimization_args::AbstractVector{<:Union{AbstractVector, NamedTuple, AbstractDict}},
-        log_loss
-    )
-    return _benchmark_solve_sequence(
-        prob, opt, optimization_args, log_loss
-    )
-end
-
-function benchmark_solve(
         prob, opt::AbstractVector, optimization_args, log_loss
     )
-    return _benchmark_solve_sequence(
+    per_pass = optimization_args isa AbstractVector && !isempty(optimization_args) &&
+        !any(arg -> arg isa Pair, optimization_args)
+    per_pass || return _benchmark_solve_sequence(
         prob, opt, Iterators.repeated(optimization_args), log_loss
     )
+    length(optimization_args) == length(opt) || throw(
+        ArgumentError(
+            "Got $(length(optimization_args)) sets of `optimization_args` for \
+            $(length(opt)) optimizers."
+        )
+    )
+    return _benchmark_solve_sequence(prob, opt, optimization_args, log_loss)
 end
 
 function simulate_ensemble(

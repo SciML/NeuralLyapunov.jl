@@ -98,10 +98,11 @@ function test_float64_training(device, on_device)
         fixed_point = [0.1, 0.0]
         chain = AdditiveLyapunovNet(Dense(2 => 3, tanh); dim_ϕ = 3, fixed_point)
         spec = NeuralLyapunovSpecification(
-            NoAdditionalStructure(), DontCheckNonnegativity(), AsymptoticStability()
+            NoAdditionalStructure(), DontCheckNonnegativity(),
+            AsymptoticStability(; rectifier = identity)
         )
         pde = NeuralLyapunovPDESystem(
-            (x, p, t) -> fixed_point .- x, [-2.0, -2.0], [2.0, 2.0], spec;
+            (x, p, t) -> x .- fixed_point, [-2.0, -2.0], [2.0, 2.0], spec;
             fixed_point, name = :float64_training
         )
         disc = PhysicsInformedNN(
@@ -112,11 +113,13 @@ function test_float64_training(device, on_device)
         @test on_device(prob.u0)
         @test Array(prob.u0) == host.u0
         # Float32 collocation points would change the loss by a relative 1e-8 or more
+        @test host.f(host.u0, host.p) > 0
         @test prob.f(prob.u0, prob.p) ≈ host.f(host.u0, host.p) rtol = 1.0e-12
 
         res = solve(prob, Adam(0.01); maxiters = 2, wrap = Val(false))
         phi, params = get_network_and_parameters(prob, res)
         @test eltype(params.φ1) == Float64
+        @test Array(params.φ1) != host.u0
         @test Array(phi[1](device(fixed_point), params.φ1)) == [0.0]
     end
 end

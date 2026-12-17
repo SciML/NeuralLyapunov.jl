@@ -28,8 +28,10 @@ by [`get_numerical_lyapunov_function`](@ref) and [`get_policy`](@ref).
 `phi` is a `Vector` with one entry per dependent variable of the `PDESystem`, each a function
 `phi[i](x, θ[:φi])` that evaluates the corresponding network output on a state vector or
 columnwise on a matrix of states. `θ` is a `NamedTuple` with keys `:φ1`, `:φ2`, ... holding
-the flat parameter vector of each network. With accelerator-resident parameters, each
-network evaluates inputs on the parameters' device.
+the flat parameter vector of each network; the outputs of a single multi-output network share
+one vector. With accelerator-resident parameters, each network evaluates inputs on the
+parameters' device and returns its output there. Functions built from the whole vector `phi`
+return host arrays; those built from `phi[1]` and `θ.φ1` keep the output on the device.
 
 # Arguments
   - `prob`: the `OptimizationProblem` returned by `NeuralPDE.discretize`.
@@ -51,7 +53,10 @@ function get_network_and_parameters(prob::SciMLBase.OptimizationProblem, res)
     state = ProblemState(; u = _trained_parameters(res), p = prob.p)
     phi = [PINNOutput(net) for net in md.networks]
     keys = Tuple(Symbol(:φ, i) for i in eachindex(phi))
-    θ = NamedTuple{keys}(Tuple(getsym(prob, net.θ)(state) for net in md.networks))
+    # The outputs of one network share one parameter vector
+    first_output = [findfirst(other -> isequal(other.θ, net.θ), md.networks) for net in md.networks]
+    vectors = Dict(i => getsym(prob, md.networks[i].θ)(state) for i in unique(first_output))
+    θ = NamedTuple{keys}(Tuple(vectors[i] for i in first_output))
     return phi, θ
 end
 
@@ -69,8 +74,8 @@ function move_to_device(prob, device)
     return remake(prob; u0 = _to_device(device, prob.u0), p = data)
 end
 
-# `prob` with the floating-point values of the system parameters `ps` converted to the network
-# precision. Enzyme can abort the process on a loss that mixes precisions.
+# `prob` with the values of the system parameters `ps` converted to the network precision.
+# Enzyme can abort the process on a loss that mixes precisions.
 function match_parameter_precision(prob, ps)
     T = eltype(prob.u0)
     isempty(ps) && return prob
@@ -78,8 +83,7 @@ function match_parameter_precision(prob, ps)
 end
 
 _with_precision(T, p) = p
-_with_precision(::Type{T}, p::AbstractFloat) where {T} = T(p)
-_with_precision(::Type{T}, p::AbstractArray{<:AbstractFloat}) where {T} = convert(AbstractArray{T}, p)
+_with_precision(::Type{T}, p::Real) where {T} = T(p)
 _with_precision(::Type{T}, p::AbstractArray) where {T} = map(Base.Fix1(_with_precision, T), p)
 
 # `init_params` in the layout `PhysicsInformedNN` takes, given either that layout or the
@@ -91,5 +95,9 @@ function _network_init_params(chain, init_params)
     ks == ntuple(i -> Symbol(:φ, i), length(ks)) || return init_params
     # A chain whose layers are named φ1, φ2, ... holds a `NamedTuple` for each layer.
     all(v -> v isa AbstractVector, values(init_params)) || return init_params
-    return chain isa AbstractVector ? collect(values(init_params)) : first(init_params)
+    chain isa AbstractVector && return collect(values(init_params))
+    allequal(values(init_params)) || throw(
+        ArgumentError("The outputs of a single network must have equal entries in `init_params`.")
+    )
+    return first(init_params)
 end

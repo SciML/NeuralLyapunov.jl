@@ -573,6 +573,13 @@ end
     doubled = map(x -> 2 .* x, θ)
     @test run(; init_params = θ).θ == θ
     @test run(; init_params = doubled).θ == doubled
+    # Only separate networks can have different parameters
+    different = merge(θ, (; φ2 = 2 .* θ.φ2))
+    if chain isa Vector
+        @test run(; init_params = different).θ == different
+    else
+        @test_throws ArgumentError run(; init_params = different)
+    end
 end
 
 @testset "Layers named like networks" begin
@@ -584,13 +591,29 @@ end
 
 @testset "Arguments per optimization pass ($(eltype(args)))" for args in (
         [(; maxiters = 2), (; maxiters = 3)], [Dict(:maxiters => 2), Dict(:maxiters => 3)],
-        [[:maxiters => 2], [:maxiters => 3]],
+        [[:maxiters => 2], [:maxiters => 3]], [(; maxiters = 2), [:maxiters => 3]],
     )
     out = decay_benchmark(
         Dense(1 => 1, tanh), GridTraining(0.5), [Adam(0.01), Adam(0.001)];
         optimization_args = args, log_frequency = 1
     )
     @test out.training_losses.Iteration == 1:5
+    @test_throws ArgumentError decay_benchmark(
+        Dense(1 => 1, tanh), GridTraining(0.5), [Adam(0.01), Adam(0.001)];
+        optimization_args = args[1:1]
+    )
+end
+
+@testset "Evaluation uses the parameters of the training problem" begin
+    # Both parameters round to the same Float32
+    out = benchmark(
+        (x, p, t) -> (p[1] - p[2]) .* x, [-1.0], [1.0], decay_spec(NoAdditionalStructure()),
+        Dense(1 => 1), GridTraining(0.5), Adam(0.0); p = [100000001, 100000000], n = 4,
+        init_params = (; weight = [1.0f0;;], bias = [0.0f0]),
+        optimization_args = (; maxiters = 1), simulation_time = 0.1,
+        ensemble_alg = EnsembleSerial()
+    )
+    @test only(out.V̇([1.0f0])) == 0
 end
 
 @testset "Float32 policy search with Float64 fixed point and mixed parameters" begin
@@ -599,14 +622,17 @@ end
     )
     chain = [Chain(Dense(1 => 4, tanh), Dense(4 => 1)) for _ in 1:2]
     out = benchmark(
-        (x, u, p, t) -> -p[1] .* x .+ p[2] .* u, [-1.0], [1.0], decay_spec(structure),
-        chain, GridTraining(0.5), Adam(0.01); p = Real[0.5, 1], n = 4,
+        (x, u, p, t) -> (p[1] + p[2]) .* u, [-1.0], [1.0], decay_spec(structure),
+        chain, GridTraining(0.5), Adam(0.01); p = Real[0.3, 1], n = 4, fixed_point = [0.1],
         init_params = [Lux.initialparameters(StableRNG(i), chain[i]) for i in 1:2],
         optimization_args = (; maxiters = 2), simulation_time = 1.0,
         ensemble_alg = EnsembleSerial(), log_frequency = 1
     )
     @test eltype(out.θ.φ1) == Float32
     @test eltype(out.training_losses.Loss) == Float32
+    # The control input is zero at the user's fixed point
+    @test only(out.V̇([0.1])) == 0
+    @test only(out.V̇([0.5f0])) != 0
 end
 
 # Records the loss at each evaluation; its callback state has no parameters or iteration
@@ -646,6 +672,17 @@ end
     # With a zero step, only new collocation points change the loss
     @test allunique(train(StochasticTraining(4), Adam(0.0)).training_losses.Loss)
 
+    # Every pass redraws the points after its first evaluation
+    opt = MinimalStateTestOptimizer(Float64[])
+    out = train(StochasticTraining(4), [opt, opt])
+    @test length(opt.losses) == 8
+    @test allunique(opt.losses[1:4]) && allunique(opt.losses[5:8])
+    @test out.training_losses.Loss == opt.losses
+
+    @test_logs (:warn, r"ignores `minibatch`") match_mode = :any train(
+        QuasiRandomTraining(4; resampling = false, minibatch = 3), Adam(0.0)
+    )
+
     opt = MinimalStateTestOptimizer(Float64[])
     train(GridTraining(0.5), opt)
     @test allequal(opt.losses)
@@ -659,15 +696,16 @@ end
     damped(x, p, t) = [x[2], -p[1] * x[1] - p[2] * x[2]]
     chain = [Chain(Dense(2 => 8, tanh), Dense(8 => 1)) for _ in 1:2]
     init_params = [Lux.initialparameters(StableRNG(i), chain[i]) for i in 1:2]
+    loss_types = Type[]
+    callback(state, loss) = (push!(loss_types, typeof(loss)); false)
     out = benchmark(
         damped, [-1.0, -1.0], [1.0, 1.0], decay_spec(NonnegativeStructure(2)),
-        chain, QuasiRandomTraining(64), Adam(0.01f0); p = [1.0, 1.0], init_params,
-        optimization_args = (; maxiters = 3), n = 4, simulation_time = 1.0,
+        chain, QuasiRandomTraining(64), Adam(0.01f0); p = [1.1, 0.3], init_params,
+        optimization_args = (; maxiters = 3, callback), n = 4, simulation_time = 1.0,
         ensemble_alg = EnsembleSerial(), log_frequency = 1
     )
     @test eltype(out.θ.φ1) == Float32
-    # A loss computed in Float32 survives the round trip
-    @test all(l -> l == Float32(l), out.training_losses.Loss)
+    @test unique(loss_types) == [Float32]
 end
 
 @testset "Differentiation backend $(nameof(typeof(adtype)))" for adtype in (

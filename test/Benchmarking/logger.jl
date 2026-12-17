@@ -33,14 +33,14 @@ end
     @test logger.iterations == [2, 4]
 end
 
-@testset "Solvers without an iteration counter log by callback count" begin
+@testset "Solvers that pass $name log by callback count" for (name, state) in (
+        "iteration zero" => (; iter = 0), "the optimization variables" => [1.0],
+    )
     logger = NeuralLyapunovBenchmarkLogger()
     log_loss = LossLoggingCallback(logger, 2)
-    for pass in 1:2
+    for _ in 1:2
         start_pass!(log_loss)
-        # The first callback of a later pass reports the final iterate of the previous one
-        @test [log_iteration!(log_loss, (; iter = 0), 1.0) for _ in 1:5] ==
-            [pass == 1, true, true, true, true]
+        @test all(log_iteration!(log_loss, state, 1.0) for _ in 1:5)
     end
     @test logger.iterations == 0:2:8
 end

@@ -25,7 +25,7 @@ using SciMLBase: ODEFunction, ODEInputFunction, ODEProblem, solve, EnsembleProbl
     EnsembleDistributed, remake
 import Base.show
 using SymbolicIndexingInterface: SymbolCache, variable_symbols, getp, getsym, ProblemState
-using NeuralPDE: PhysicsInformedNN, discretize, pinn_metadata, resample!, resamples
+using NeuralPDE: PhysicsInformedNN, QuasiRandomTraining, discretize, pinn_metadata, resample!, resamples
 import NeuralPDE
 using OrdinaryDiffEqTsit5: AutoTsit5
 using OrdinaryDiffEqRosenbrock: Rosenbrock23
