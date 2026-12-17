@@ -2,7 +2,8 @@
 
     NeuralLyapunovBenchmarkLogger(losses, iterations)
 
-A simple logger for tracking the (full weighted) loss during training using NeuralPDE.
+A simple logger for the (full weighted) training loss of [`benchmark`](@ref), which records
+the loss in it from an Optimization.jl callback.
 
 # Fields
   - `losses::Vector{<:Real}`: A vector to store the loss values.
@@ -39,12 +40,12 @@ end
 Optimization.jl callback that records the training loss in `logger` whenever the training
 iteration is a multiple of `log_frequency`.
 
-The training iteration is the solver's own iteration counter (`state.iter`) plus the number
-of iterations completed in earlier optimization passes; call `start_pass!` before
-each `solve` so that training with several optimizers in sequence produces one continuous
-loss history. Repeated callbacks for an iteration that has already been seen (e.g., the
-final callback that OptimizationOptimisers issues with `save_best = true`, or the initial
-iteration `0` that Optim.jl reports at the start of a pass) are ignored.
+The training iteration is the solver's own iteration counter (`state.iter`), continued from
+the last iteration of earlier optimization passes; call `start_pass!` before each `solve` so
+that training with several optimizers in sequence produces one continuous loss history. A
+later pass that starts with iteration `0` (e.g., from Optim.jl) gets the next iteration for
+it. Repeated callbacks for an iteration that has already been seen (e.g., the final callback
+that OptimizationOptimisers issues with `save_best = true`) are ignored.
 
 Some solvers (e.g., NLopt) leave `state.iter` at `0`, and some (e.g., OptimizationODE) pass
 the optimization variables in place of a state. Their callbacks are counted instead.
@@ -52,14 +53,13 @@ the optimization variables in place of a state. Their callbacks are counted inst
 mutable struct LossLoggingCallback{L <: NeuralLyapunovBenchmarkLogger}
     logger::L
     log_frequency::Int
-    pass_offset::Int
-    pass_iterations::Int
+    pass_offset::Union{Nothing, Int}
     uncounted_calls::Int
     last_iteration::Int
 end
 
 function LossLoggingCallback(logger, log_frequency)
-    return LossLoggingCallback(logger, log_frequency, 0, 0, 0, typemin(Int))
+    return LossLoggingCallback(logger, log_frequency, nothing, 0, -1)
 end
 
 """
@@ -69,8 +69,7 @@ Mark the start of a new optimization pass: iterations reported by the next `solv
 counted after the last iteration of the previous pass.
 """
 function start_pass!(cb::LossLoggingCallback)
-    cb.pass_offset += max(cb.pass_iterations, cb.uncounted_calls)
-    cb.pass_iterations = 0
+    cb.pass_offset = nothing
     cb.uncounted_calls = 0
     return cb
 end
@@ -93,10 +92,13 @@ function log_iteration!(cb::LossLoggingCallback, state, loss)
         pass_iteration = cb.uncounted_calls
         cb.uncounted_calls += 1
     end
+    if cb.pass_offset === nothing
+        # The first iteration of a pass follows `last_iteration`, whether it is `0` or `1`
+        cb.pass_offset = uncounted ? cb.last_iteration + 1 : max(cb.last_iteration, 0)
+    end
     iteration = cb.pass_offset + pass_iteration
     iteration > cb.last_iteration || return uncounted
     cb.last_iteration = iteration
-    cb.pass_iterations = max(cb.pass_iterations, pass_iteration)
     if iteration % cb.log_frequency == 0
         log_loss!(cb.logger, loss, iteration)
     end

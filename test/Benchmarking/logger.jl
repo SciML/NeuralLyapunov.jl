@@ -45,6 +45,22 @@ end
     @test logger.iterations == 0:2:8
 end
 
+@testset "Iterations continue over mixed passes ($(first.(passes)))" for (passes, expected) in (
+        # Iterations that each pass reports, and the iterations recorded
+        [:counts => [0, 0, 0], :iterates => [1, 2, 3, 3]] => 0:5,
+        [:iterates => [1, 2, 3, 3], :counts => [0, 0, 0]] => 1:6,
+        [:converged => [0], :iterates => [1, 2, 2]] => 0:2,
+        [:iterates => [1, 2, 2], :starts_at_zero => [0, 1, 2]] => 1:5,
+    )
+    logger = NeuralLyapunovBenchmarkLogger()
+    log_loss = LossLoggingCallback(logger, 1)
+    for (_, iters) in passes
+        start_pass!(log_loss)
+        foreach(iter -> log_loss((; iter), 1.0), iters)
+    end
+    @test logger.iterations == expected
+end
+
 @testset "Training callback" for optimization_args in (
         (; maxiters = 5), [:maxiters => 5], Dict(:maxiters => 5),
     )
