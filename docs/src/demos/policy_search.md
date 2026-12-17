@@ -14,7 +14,7 @@ We'll jointly train a neural controller ``\tau = u \left( \theta, \frac{d\theta}
 
 ```julia
 using NeuralPDE, Lux, ModelingToolkit, NeuralLyapunov, ComponentArrays
-using ModelingToolkit: inputs
+using ModelingToolkit: unbound_inputs
 using SciMLBase: ODEFunction, ODEInputFunction, ODEProblem
 using NeuralLyapunovProblemLibrary
 import Optimization, OptimizationOptimisers
