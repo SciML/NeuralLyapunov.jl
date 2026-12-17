@@ -83,3 +83,43 @@ end
     @test moved == x
     @test eltype(moved) == T
 end
+
+@testset "Lyapunov-Net layer interface ($(nameof(build_net)))" for build_net in (
+        AdditiveLyapunovNet, MultiplicativeLyapunovNet, VanishAt,
+    )
+    x0 = [0.5, -0.25]
+    build(x0, ϕ = Dense(2 => 3, tanh)) =
+        build_net === VanishAt ? VanishAt(ϕ, x0) : build_net(ϕ; fixed_point = x0)
+    for net in (build(x0), build(BigFloat.(x0)))
+        ps, st = Lux.setup(StableRNG(0), net)
+        for converted in (f32(net), f64(net))
+            @test first(converted(states, ps, st)) == first(net(states, ps, st))
+            @test all(iszero, first(converted(x0, ps, st)))
+        end
+    end
+
+    features(x::AbstractMatrix) = vcat(x[2:2, :], sin.(x[1:1, :]))
+    net = build(x0, Chain(WrappedFunction(features), Dense(2 => 3, tanh)))
+    ps, st = Lux.setup(StableRNG(0), net)
+    @test all(iszero, first(net(reshape(x0, :, 1), ps, st)))
+end
+
+@testset "Lyapunov-Net with EnzymeForwardDerivative" begin
+    disc(derivative) = PhysicsInformedNN(
+        additive, GridTraining(1.0); derivative,
+        init_params = f64(Lux.initialparameters(StableRNG(0), additive))
+    )
+    prob = discretize(pde_system, disc(EnzymeForwardDerivative()))
+    reference = discretize(pde_system, disc(FiniteDifferenceDerivative()))
+    @test prob.f(prob.u0, prob.p) ≈ reference.f(reference.u0, reference.p) rtol = 1.0e-5
+    res = Optimization.solve(prob, Adam(0.01); maxiters = 3, wrap = Val(false))
+    @test res.objective < prob.f(prob.u0, prob.p)
+end
+
+@testset "Invalid arguments" begin
+    @test_throws DimensionMismatch AdditiveLyapunovNet(additive; dim_m = 3, fixed_point)
+    @test_throws DimensionMismatch MultiplicativeLyapunovNet(additive; dim_m = 3, fixed_point)
+    @test_throws ArgumentError AdditiveLyapunovNet(additive)
+    plain = Optimization.OptimizationProblem((u, p) -> sum(abs2, u), [1.0])
+    @test_throws ArgumentError get_network_and_parameters(plain, [1.0])
+end

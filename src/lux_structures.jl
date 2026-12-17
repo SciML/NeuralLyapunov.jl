@@ -1,5 +1,5 @@
 # Enzyme on Julia 1.10 rejects numbers or arrays held by a layer, so `isbits` coordinates are
-# stored as a type parameter.
+# stored in the type of `ref`.
 """
     VanishAt(model, x0)
 
@@ -14,26 +14,28 @@ keeps the precision of the input. The layer adds no Lux layer state, as required
   - `model`: the Lux layer to evaluate; it must be stateless.
   - `x0`: a vector with the length of the input of `model`.
 """
-struct VanishAt{x0, M, R} <: AbstractLuxWrapperLayer{:model}
+struct VanishAt{M, R} <: AbstractLuxWrapperLayer{:model}
     model::M
     ref::R
 end
 
 function VanishAt(model, x0::AbstractVector)
     coords = Tuple(x0)
-    if isbits(coords)
-        return VanishAt{coords, typeof(model), Nothing}(model, nothing)
-    end
-    return VanishAt{nothing, typeof(model), typeof(coords)}(model, coords)
+    return VanishAt(model, isbits(coords) ? Val(coords) : coords)
 end
 
-_coordinates(::VanishAt{x0}) where {x0} = x0
-_coordinates(s::VanishAt{nothing}) = s.ref
+_coordinates(::Val{x0}) where {x0} = x0
+_coordinates(x0::Tuple) = x0
+
+# `x0` as a one-column matrix with the precision and device of `x`
+function _reference_column(x, ref)
+    x0 = collect(map(Base.Fix1(convert, float(eltype(x))), _coordinates(ref)))
+    return copyto!(similar(x, eltype(x0), (length(x0), 1)), x0)
+end
+ChainRulesCore.@non_differentiable _reference_column(::Any, ::Any)
 
 function (s::VanishAt)(x::AbstractMatrix, ps, st)
-    device = something(get_device(x), identity)
-    x0 = collect(map(Base.Fix1(convert, float(eltype(x))), _coordinates(s)))
-    ϕ0, st = s.model(_to_device(device, x0), ps, st)
+    ϕ0, st = s.model(_reference_column(x, s.ref), ps, st)
     ϕx, st = s.model(x, ps, st)
     return ϕx .- ϕ0, st
 end
@@ -41,6 +43,18 @@ end
 function (s::VanishAt)(x::AbstractVector, ps, st)
     y, st = s(reshape(x, :, 1), ps, st)
     return vec(y), st
+end
+
+function _fixed_point(; dim_m = nothing, fixed_point = nothing)
+    if fixed_point === nothing
+        dim_m === nothing &&
+            throw(ArgumentError("Either `dim_m` or `fixed_point` must be provided."))
+        return zeros(dim_m)
+    end
+    dim_m === nothing || dim_m == length(fixed_point) || throw(
+        DimensionMismatch("`fixed_point` has length $(length(fixed_point)), not `dim_m` = $dim_m.")
+    )
+    return fixed_point
 end
 
 """
@@ -93,19 +107,7 @@ function AdditiveLyapunovNet(
         dim_ϕ = nothing,
         kwargs...
     )
-    if :dim_m in keys(kwargs)
-        dim_m = kwargs[:dim_m]
-        if :fixed_point in keys(kwargs)
-            fixed_point = kwargs[:fixed_point]
-        else
-            fixed_point = zeros(dim_m)
-        end
-    elseif :fixed_point in keys(kwargs)
-        fixed_point = kwargs[:fixed_point]
-        dim_m = length(fixed_point)
-    else
-        throw(ArgumentError("Either `dim_m` or `fixed_point` must be provided."))
-    end
+    fixed_point = _fixed_point(; kwargs...)
 
     if ψ isa Function
         ψ = WrappedFunction(ψ)
@@ -174,19 +176,7 @@ function MultiplicativeLyapunovNet(
         r = SoSPooling(),
         kwargs...
     )
-    if :dim_m in keys(kwargs)
-        dim_m = kwargs[:dim_m]
-        if :fixed_point in keys(kwargs)
-            fixed_point = kwargs[:fixed_point]
-        else
-            fixed_point = zeros(dim_m)
-        end
-    elseif :fixed_point in keys(kwargs)
-        fixed_point = kwargs[:fixed_point]
-        dim_m = length(fixed_point)
-    else
-        throw(ArgumentError("Either `dim_m` or `fixed_point` must be provided."))
-    end
+    fixed_point = _fixed_point(; kwargs...)
 
     if ζ isa Function
         ζ = WrappedFunction(ζ)
