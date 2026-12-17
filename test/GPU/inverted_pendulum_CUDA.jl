@@ -128,7 +128,7 @@ open_loop_pendulum_dynamics = ODEInputFunction(driven_pendulum)
     use_V̇_structure = true
 )
 
-u = get_policy(net, _θ, 1, dim_u; fixed_point = upright_equilibrium)
+u = get_policy(net, _θ, structure; fixed_point = upright_equilibrium)
 
 const cpud = cpu_device()
 closed_loop_dynamics = ODEFunction(
@@ -158,7 +158,7 @@ ẋ0 = closed_loop_dynamics(upright_equilibrium, p, 0.0)
     p
 )
 
-u = get_policy(net, _θ, 1, dim_u; fixed_point = upright_equilibrium)
+u = get_policy(net, _θ, structure; fixed_point = upright_equilibrium)
 
 closed_loop_dynamics = ODEFunction(
     (x, p, t) -> open_loop_pendulum_dynamics(x, u(x) |> cpud, p, t);
@@ -193,8 +193,8 @@ x0 = (ub .- lb) .* rand(rng, Float32, 2, 100) .+ lb
 ẋ0 = closed_loop_dynamics(upright_equilibrium, p, 0.0)
 @test abs(ẋ0[2]) < 3.0e-6
 # Check for nonpositive eigenvalues of the Jacobian
-@test_broken maximum(
-    eigvals(
+@test maximum(
+    real, eigvals(
         ForwardDiff.jacobian((x) -> closed_loop_dynamics(x, p, 0.0), upright_equilibrium)
     )
 ) ≤ 0
@@ -221,7 +221,7 @@ sol = solve(ode_prob, Tsit5())
 # ...the system should make it to the top
 θ_end, ω_end = sol.u[end]
 x_end, y_end = sin(θ_end), -cos(θ_end)
-@test_broken maximum(abs, [x_end, y_end, ω_end] .- [0.0, 1.0, 0.0]) < 2.0e-2
+@test maximum(abs, [x_end, y_end, ω_end] .- [0.0, 1.0, 0.0]) < 2.0e-2
 
 # Starting at a random point ...
 x0 = lb .+ rand(rng, Float32, 2) .* (ub .- lb)
@@ -232,7 +232,7 @@ sol = solve(ode_prob, Tsit5())
 # ...the system should make it to the top
 θ_end, ω_end = sol.u[end]
 x_end, y_end = sin(θ_end), -cos(θ_end)
-@test_broken maximum(abs, [x_end, y_end, ω_end] .- [0.0, 1.0, 0.0]) < 2.0e-2
+@test maximum(abs, [x_end, y_end, ω_end] .- [0.0, 1.0, 0.0]) < 2.0e-2
 
 #=
 # Print statistics
