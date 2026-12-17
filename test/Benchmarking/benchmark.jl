@@ -129,9 +129,9 @@ end
     dim_output = dim_phi + dim_u
     chain = [
         Chain(
-                WrappedFunction(periodic_embedding),
-                MLP(dim_state + 1, (dim_hidden, dim_hidden, 1), tanh)
-            ) for _ in 1:dim_output
+            WrappedFunction(periodic_embedding),
+            MLP(dim_state + 1, (dim_hidden, dim_hidden, 1), tanh)
+        ) for _ in 1:dim_output
     ]
     ps, st = Lux.setup(StableRNG(0), chain)
 
@@ -261,9 +261,9 @@ end
     dim_output = 2
     chain = [
         Chain(
-                WrappedFunction(periodic_embedding),
-                MLP(dim_state + 1, (dim_hidden, dim_hidden, 1), tanh)
-            ) for _ in 1:dim_output
+            WrappedFunction(periodic_embedding),
+            MLP(dim_state + 1, (dim_hidden, dim_hidden, 1), tanh)
+        ) for _ in 1:dim_output
     ]
 
     # Define neural network discretization
@@ -359,9 +359,9 @@ end
     dim_output = dim_phi + dim_u
     chain = [
         Chain(
-                WrappedFunction(periodic_embedding),
-                MLP(dim_state + 1, (dim_hidden, dim_hidden, 1), tanh)
-            ) for _ in 1:dim_output
+            WrappedFunction(periodic_embedding),
+            MLP(dim_state + 1, (dim_hidden, dim_hidden, 1), tanh)
+        ) for _ in 1:dim_output
     ]
     ps, st = Lux.setup(StableRNG(0), chain)
     ps = ps |> f64
