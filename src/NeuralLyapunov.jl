@@ -84,7 +84,7 @@ export NeuralLyapunovStructure, NeuralLyapunovControlStructure, NoAdditionalStru
     NonnegativeStructure, PositiveSemiDefiniteStructure, get_numerical_lyapunov_function
 
 # Lux structures
-export AdditiveLyapunovNet, MultiplicativeLyapunovNet, SoSPooling,
+export AdditiveLyapunovNet, MultiplicativeLyapunovNet, VanishAt, SoSPooling,
     StrictlyPositiveSoSPooling
 
 # Minimization conditions

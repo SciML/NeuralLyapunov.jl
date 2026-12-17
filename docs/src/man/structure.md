@@ -54,10 +54,12 @@ Because the NeuralPDE parser cannot process ``\phi`` being evaluated at two diff
 NeuralPDE's `PhysicsInformedNN` evaluates networks without Lux layer state, so every layer of ``\phi`` must be stateless.
 Layers that keep constants in their state, such as `Boltz.Layers.PeriodicEmbedding` and `Boltz.Layers.ShiftTo`, are not supported.
 For a periodic state variable, compute its sine and cosine in a `Lux.WrappedFunction`, as in the [policy search demo](../demos/policy_search.md).
+For a network that must vanish at the fixed point, such as a controller, wrap it in [`VanishAt`](@ref).
 
 Helper layers provided for the above structures are also exported:
 
 ```@docs
+VanishAt
 SoSPooling
 StrictlyPositiveSoSPooling
 ```

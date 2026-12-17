@@ -55,7 +55,7 @@ chain = [
     Chain(
         WrappedFunction(periodic_embedding),
         # The policy vanishes at the fixed point
-        NeuralLyapunov.VanishAt(
+        VanishAt(
             MLP(dim_state + 1, (dim_hidden, dim_hidden, dim_hidden, dim_u), tanh),
             fixed_point_embedded
         )

@@ -1,7 +1,19 @@
-# `x -> model(x) - model(x0)`, with `x0` converted to the precision of `x`, so that the output
-# has that precision and is exactly zero at the fixed point. `PhysicsInformedNN` evaluates
-# networks without layer state, and Enzyme on Julia 1.10 rejects numbers or arrays held by a
-# layer, so `isbits` coordinates are stored as a type parameter.
+# Enzyme on Julia 1.10 rejects numbers or arrays held by a layer, so `isbits` coordinates are
+# stored as a type parameter.
+"""
+    VanishAt(model, x0)
+
+Lux layer computing `model(x) - model(x0)`, which is exactly zero at `x0`.
+
+Use it for a network that must vanish at the fixed point, such as a controller that should
+apply no input at the equilibrium. `x0` is converted to the precision of `x`, so the output
+keeps the precision of the input. The layer adds no Lux layer state, as required by
+`NeuralPDE.PhysicsInformedNN`.
+
+# Arguments
+  - `model`: the Lux layer to evaluate; it must be stateless.
+  - `x0`: a vector with the length of the input of `model`.
+"""
 struct VanishAt{x0, M, R} <: AbstractLuxWrapperLayer{:model}
     model::M
     ref::R
@@ -44,7 +56,7 @@ definite (around `fixed_point`), as the ``r`` term will be positive definite and
 term will be positive semidefinite.
 
 # Arguments
-  - `ϕ`: The base neural network model; its output dimension should be `dim_ϕ`.
+  - `ϕ`: The base neural network model.
   - `ψ`: A Lux layer representing a positive semidefinite function that maps the output of
     `ϕ` to a scalar value; defaults to [`SoSPooling()`](@ref) (i.e.,
     ``\\lVert ⋅ \\rVert^2``). Users may provide a function instead of a Lux layer, in which
@@ -64,7 +76,8 @@ term will be positive semidefinite.
     Users may provide a function instead of a Lux layer, in which case it will be wrapped
     into a layer via
     [`Lux.WrappedFunction`](https://lux.csail.mit.edu/dev/api/Lux/layers#Misc.-Helper-Layers).
-  - `dim_ϕ`: The dimension of the output of `ϕ`.
+  - `dim_ϕ`: Optional dimension of the output of `ϕ`, which is determined by `ϕ` itself. It
+    documents the call and has no effect on the model.
   - `dim_m`: The dimension of the output of `m`; defaults to `length(fixed_point)` when
     `fixed_point` is provided and `dim_m` isn't. Users must provide at least one of `dim_m`
     and `fixed_point`.
@@ -77,7 +90,7 @@ function AdditiveLyapunovNet(
         ψ = SoSPooling(),
         m = NoOpLayer(),
         r = SoSPooling(),
-        dim_ϕ,
+        dim_ϕ = nothing,
         kwargs...
     )
     if :dim_m in keys(kwargs)

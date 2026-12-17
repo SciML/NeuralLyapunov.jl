@@ -47,7 +47,7 @@ cases = [
 end
 
 @testset "Lyapunov-Net fixed point precision ($name)" for (name, build_net) in (
-        ("AdditiveLyapunovNet", x0 -> AdditiveLyapunovNet(NoOpLayer(); dim_ϕ = 1, fixed_point = x0)),
+        ("AdditiveLyapunovNet", x0 -> AdditiveLyapunovNet(NoOpLayer(); fixed_point = x0)),
         ("MultiplicativeLyapunovNet", x0 -> MultiplicativeLyapunovNet(NoOpLayer(); fixed_point = x0)),
     )
     # 0.1 is rounded differently in each precision
