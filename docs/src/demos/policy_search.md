@@ -56,7 +56,6 @@ chain = [Chain(
          ) for _ in 1:dim_output]
 ps, st = Lux.setup(rng, chain)
 ps = ps |> ComponentArray |> f64
-st = st |> f64
 
 # Define neural network discretization
 strategy = QuasiRandomTraining(5000)
@@ -189,7 +188,6 @@ chain = [Chain(
          ) for _ in 1:dim_output]
 ps, st = Lux.setup(rng, chain)
 ps = ps |> ComponentArray |> f64
-st = st |> f64
 nothing #hide
 ```
 

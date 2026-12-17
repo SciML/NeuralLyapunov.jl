@@ -43,7 +43,9 @@ data = [
 ]
 prob = remake(prob; u0 = gpud(prob.u0), p = data)
 
-res = solve(prob, Adam(1.0f-2); maxiters = 500, wrap = Val(false))
+# Draw new collocation points at every iteration
+resample = (state, loss) -> (resample!(state.p, pinn_metadata(prob)); false)
+res = solve(prob, Adam(1.0f-2); maxiters = 500, callback = resample, wrap = Val(false))
 phi, θ = get_network_and_parameters(prob, res)
 ```
 

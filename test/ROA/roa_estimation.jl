@@ -28,7 +28,6 @@ dim_output = 2
 chain = [MLP(dim_state, (dim_hidden, dim_hidden, 1), tanh) for _ in 1:dim_output]
 ps, st = Lux.setup(rng, chain)
 ps = ps |> ComponentArray |> f64
-st = st |> f64
 
 # Define training strategy
 strategy = QuadratureTraining(; quadrature_alg = GaussLegendre(n = 100))

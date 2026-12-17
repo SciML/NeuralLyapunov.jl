@@ -44,7 +44,6 @@ chain = [
 ]
 ps, st = Lux.setup(rng, chain)
 ps = ps |> ComponentArray |> f64
-st = st |> f64
 
 strategy = QuasiRandomTraining(500)
 discretization = PhysicsInformedNN(chain, strategy; init_params = ps)
@@ -95,10 +94,13 @@ else
     (state, loss) -> false
 end
 
+# NeuralPDE 7 evaluates the networks on a grid unless the solution is left unwrapped
+solve_kwargs = isdefined(NeuralPDE, :pinn_metadata) ? (; wrap = Val(false)) : (;)
+
 SUITE["solve"] = BenchmarkGroup()
 
 SUITE["solve"]["adam_5iters"] = @benchmarkable solve(
-    $prob, Adam(0.1); maxiters = 5, callback = $resample
+    $prob, Adam(0.1); maxiters = 5, callback = $resample, $solve_kwargs...
 ) seconds = 240
 
 # =============================================================================

@@ -144,7 +144,6 @@ To use `Float64` parameters instead, add the following lines:
 ```julia
 using ComponentArrays
 ps = ps |> ComponentArray |> f64
-st = st |> f64
 ```
 
 To train the model, we'll sample 1000 points from the domain using [`NeuralPDE.QuasiRandomTraining`](https://docs.sciml.ai/NeuralPDE/stable/manual/training_strategies/#NeuralPDE.QuasiRandomTraining).

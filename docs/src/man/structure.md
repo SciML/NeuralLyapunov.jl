@@ -11,7 +11,7 @@ In other cases (particularly when they find the NeuralPDE parser has trouble tra
 Users may also combine the two methods, particularly if they find that their structure can be broken down into a component that the NeuralPDE parser has trouble tracing but exists in Lux/Boltz, and another aspect that can be written easily using a [`NeuralLyapunovStructure`](@ref) but does not correspond any existing Lux/Boltz layer.
 (Such an example will be provided below.)
 
-NeuralLyapunov.jl supplies two Lux structures and two pooling layers for structuring ``\phi(x)``, along with three [`NeuralLyapunovStructure`](@ref) transformations.
+NeuralLyapunov.jl supplies two Lux structures, a layer that vanishes at a chosen point, and two pooling layers for structuring ``\phi(x)``, along with three [`NeuralLyapunovStructure`](@ref) transformations.
 Additionally, users can always specify a custom structure using the [`NeuralLyapunovStructure`](@ref) struct.
 
 ## Pre-defined NeuralLyapunov transformations
