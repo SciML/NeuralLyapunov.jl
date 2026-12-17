@@ -39,6 +39,8 @@ function test_device_evaluation(device, on_device)
         @test on_device(output)
         @test Array(output) == states[1:1, 1:2]
         @test Array(phi[1](device(states), params.φ1)) == states[1:1, :]
+        lazy = transpose(-1.0:1.0:0.0)
+        @test Array(phi[1](vcat(lazy, lazy), params.φ1)) == lazy
 
         for use_V̇_structure in (false, true)
             V, V̇ = get_numerical_lyapunov_function(

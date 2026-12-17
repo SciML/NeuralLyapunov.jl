@@ -320,7 +320,9 @@ end
 
     # Define optimization parameters
     opt = Adam(0.1f0)
-    optimization_args = [:maxiters => 500]
+    training_devices = Set{Any}()
+    callback = (state, loss) -> (push!(training_devices, get_device_type(state.u)); false)
+    optimization_args = [:maxiters => 500, :callback => callback]
 
     # Run benchmark
     endpoint_check = (x) -> ≈(periodic_embedding(x), fixed_point_embedded, atol = 0.01f0)
@@ -339,6 +341,8 @@ end
         init_params = ps
     )
     cm = out.confusion_matrix
+
+    @test training_devices == Set([CUDADevice])
 
     # Resulting controller should drive more states to equilibrium than not
     @test cm.Count[1] + cm.Count[4] > sum(cm.Count[2:3])

@@ -365,7 +365,6 @@ end
     ]
     ps, st = Lux.setup(StableRNG(0), chain)
     ps = ps |> f64
-    st = st |> f64
 
     # Define neural network discretization
     strategy = QuasiRandomTraining(10000)
@@ -540,13 +539,16 @@ end
 end
 
 decay(x, p, t) = -x
-decay_spec(structure) = NeuralLyapunovSpecification(
-    structure, DontCheckNonnegativity(), AsymptoticStability()
+decay_spec(structure, decrease = AsymptoticStability()) = NeuralLyapunovSpecification(
+    structure, DontCheckNonnegativity(), decrease
 )
-function decay_benchmark(chain, strategy, opt; dim = 1, dim_output = 1, kwargs...)
+function decay_benchmark(
+        chain, strategy, opt;
+        dim = 1, dim_output = 1, decrease = AsymptoticStability(), kwargs...
+    )
     structure = dim_output == 1 ? NoAdditionalStructure() : NonnegativeStructure(dim_output)
     return benchmark(
-        decay, fill(-1.0, dim), fill(1.0, dim), decay_spec(structure), chain, strategy, opt;
+        decay, fill(-1.0, dim), fill(1.0, dim), decay_spec(structure, decrease), chain, strategy, opt;
         n = 4, simulation_time = 1.0, ensemble_alg = EnsembleSerial(), kwargs...
     )
 end
@@ -573,6 +575,40 @@ end
     @test run(; init_params = doubled).θ == doubled
 end
 
+@testset "Layers named like networks" begin
+    chain = Chain(; φ1 = Dense(1 => 2, tanh), φ2 = Dense(2 => 1))
+    init_params = f64(Lux.initialparameters(StableRNG(0), chain))
+    out = decay_benchmark(chain, GridTraining(0.5), CallbackFreeTestOptimizer(); init_params)
+    @test length(out.θ.φ1) == 7
+end
+
+@testset "Arguments per optimization pass ($(eltype(args)))" for args in (
+        [(; maxiters = 2), (; maxiters = 3)], [Dict(:maxiters => 2), Dict(:maxiters => 3)],
+        [[:maxiters => 2], [:maxiters => 3]],
+    )
+    out = decay_benchmark(
+        Dense(1 => 1, tanh), GridTraining(0.5), [Adam(0.01), Adam(0.001)];
+        optimization_args = args, log_frequency = 1
+    )
+    @test out.training_losses.Iteration == 1:5
+end
+
+@testset "Float32 policy search with Float64 fixed point and mixed parameters" begin
+    structure = add_policy_search(
+        NoAdditionalStructure(), 1; control_structure = (phi, x, x0) -> phi(x) .* (x .- x0)
+    )
+    chain = [Chain(Dense(1 => 4, tanh), Dense(4 => 1)) for _ in 1:2]
+    out = benchmark(
+        (x, u, p, t) -> -p[1] .* x .+ p[2] .* u, [-1.0], [1.0], decay_spec(structure),
+        chain, GridTraining(0.5), Adam(0.01); p = Real[0.5, 1], n = 4,
+        init_params = [Lux.initialparameters(StableRNG(i), chain[i]) for i in 1:2],
+        optimization_args = (; maxiters = 2), simulation_time = 1.0,
+        ensemble_alg = EnsembleSerial(), log_frequency = 1
+    )
+    @test eltype(out.θ.φ1) == Float32
+    @test eltype(out.training_losses.Loss) == Float32
+end
+
 # Records the loss at each evaluation; its callback state has no parameters or iteration
 struct MinimalStateTestOptimizer
     losses::Vector{Float64}
@@ -595,8 +631,10 @@ end
 
 @testset "Resampling" begin
     optimization_args = (; maxiters = 4)
+    # Without a rectifier, the loss is not zero wherever the decrease condition holds
+    decrease = AsymptoticStability(; rectifier = identity)
     train(strategy, opt) = decay_benchmark(
-        Dense(1 => 1, tanh), strategy, opt; optimization_args, log_frequency = 1
+        Dense(1 => 1, tanh), strategy, opt; decrease, optimization_args, log_frequency = 1
     )
 
     opt = MinimalStateTestOptimizer(Float64[])
@@ -604,6 +642,9 @@ end
     @test allunique(opt.losses)
     @test out.training_losses.Iteration == 0:3
     @test out.training_losses.Loss == opt.losses
+
+    # With a zero step, only new collocation points change the loss
+    @test allunique(train(StochasticTraining(4), Adam(0.0)).training_losses.Loss)
 
     opt = MinimalStateTestOptimizer(Float64[])
     train(GridTraining(0.5), opt)

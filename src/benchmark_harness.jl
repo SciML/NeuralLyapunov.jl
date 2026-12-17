@@ -16,9 +16,9 @@ optimization to run.
 To train with multiple solvers, users should supply a vector of optimizers in `opt`. The
 first optimizer will be used, then the problem will be remade with the result of the first
 optimization as the initial guess. Then, the second optimizer will be used, and so on.
-Supplying a vector of `Pair`s in `optimization_args` will use the same arguments for each
-optimization pass, and supplying a vector of such vectors will use potentially different
-arguments for each optimization pass.
+Supplying one set of arguments in `optimization_args` (a vector of `Pair`s or a `NamedTuple`)
+will use the same arguments for each optimization pass, and supplying a vector of such sets
+will use potentially different arguments for each optimization pass.
 
 To train on a GPU, supply an `init_params` stored on the GPU. The returned parameters `θ` are
 on the CPU either way. Where the evaluation simulations run is chosen separately, with
@@ -235,8 +235,6 @@ function benchmark(
         endpoint_check
     end
 
-    logger = NeuralLyapunovBenchmarkLogger{default_float_type}()
-
     @named pde_system = NeuralLyapunovPDESystem(
         dynamics,
         bounds,
@@ -268,8 +266,7 @@ function benchmark(
         init_params,
         adtype,
         ensemble_alg,
-        log_frequency,
-        logger
+        log_frequency
     )
 end
 
@@ -340,8 +337,6 @@ function benchmark(
         endpoint_check
     end
 
-    logger = NeuralLyapunovBenchmarkLogger{default_float_type}()
-
     @named pde_system = NeuralLyapunovPDESystem(
         dynamics,
         lb,
@@ -377,8 +372,7 @@ function benchmark(
         init_params,
         adtype,
         ensemble_alg,
-        log_frequency,
-        logger
+        log_frequency
     )
 end
 
@@ -404,8 +398,7 @@ function _benchmark(
         init_params,
         adtype,
         ensemble_alg,
-        log_frequency,
-        logger
+        log_frequency
     )
     # Construct OptimizationProblem
     device = get_device(init_params)
@@ -423,6 +416,7 @@ function _benchmark(
     end
 
     # Solve OptimizationProblem
+    logger = NeuralLyapunovBenchmarkLogger{eltype(opt_prob.u0)}()
     log_loss = LossLoggingCallback(logger, log_frequency)
     training = @timed benchmark_solve(opt_prob, opt, optimization_args, log_loss)
     training_time = training.time
@@ -444,7 +438,11 @@ function _benchmark(
     )
 
     if neural_controller(spec.structure)
-        f = let _f = f, u = get_policy(phi, θ, spec.structure; fixed_point)
+        # The simulation needs a control input with the precision of the state
+        control_fixed_point = _with_precision(T, fixed_point)
+        f = let _f = f,
+                u = get_policy(phi, θ, spec.structure; fixed_point = control_fixed_point)
+
             ODEFunction((x, _p, t) -> _f(x, u(x), _p, t))
         end
     end
@@ -562,7 +560,7 @@ end
 function benchmark_solve(
         prob,
         opt::AbstractVector,
-        optimization_args::AbstractVector{<:AbstractVector},
+        optimization_args::AbstractVector{<:Union{AbstractVector, NamedTuple, AbstractDict}},
         log_loss
     )
     return _benchmark_solve_sequence(
