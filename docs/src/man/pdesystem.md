@@ -28,7 +28,7 @@ NeuralLyapunovPDESystem
 To train without it, call `NeuralPDE.discretize` with the parameters on the CPU and `AutoZygote()`, then move the network parameters and the collocation points to the GPU:
 
 ```julia
-using NeuralPDE, LuxCUDA, SymbolicIndexingInterface
+using NeuralPDE, Lux, LuxCUDA, SymbolicIndexingInterface
 using ADTypes: AutoZygote
 using OptimizationOptimisers: Adam
 using SciMLBase: remake

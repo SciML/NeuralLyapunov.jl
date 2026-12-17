@@ -6,8 +6,8 @@
 Lux layer computing `model(x) - model(x0)`, which is exactly zero at `x0`.
 
 Use it for a network that must vanish at the fixed point, such as a controller that should
-apply no input at the equilibrium. `x0` is converted to the precision of `x`, so the output
-keeps the precision of the input. The layer adds no Lux layer state, as required by
+apply no input at the equilibrium. `x0` is converted to the precision of `x`; the output has
+the precision that `model` gives for `x`. The layer adds no Lux layer state, as required by
 `NeuralPDE.PhysicsInformedNN`.
 
 # Arguments
@@ -46,15 +46,10 @@ function (s::VanishAt)(x::AbstractVector, ps, st)
 end
 
 function _fixed_point(; dim_m = nothing, fixed_point = nothing)
-    if fixed_point === nothing
-        dim_m === nothing &&
-            throw(ArgumentError("Either `dim_m` or `fixed_point` must be provided."))
-        return zeros(dim_m)
-    end
-    dim_m === nothing || dim_m == length(fixed_point) || throw(
-        DimensionMismatch("`fixed_point` has length $(length(fixed_point)), not `dim_m` = $dim_m.")
-    )
-    return fixed_point
+    fixed_point === nothing || return fixed_point
+    dim_m === nothing &&
+        throw(ArgumentError("Either `dim_m` or `fixed_point` must be provided."))
+    return zeros(dim_m)
 end
 
 """
@@ -92,12 +87,10 @@ term will be positive semidefinite.
     [`Lux.WrappedFunction`](https://lux.csail.mit.edu/dev/api/Lux/layers#Misc.-Helper-Layers).
   - `dim_ϕ`: Optional dimension of the output of `ϕ`, which is determined by `ϕ` itself. It
     documents the call and has no effect on the model.
-  - `dim_m`: The dimension of the output of `m`; defaults to `length(fixed_point)` when
-    `fixed_point` is provided and `dim_m` isn't. Users must provide at least one of `dim_m`
-    and `fixed_point`.
-  - `fixed_point`: A vector of length `dim_m` representing the fixed point; defaults to
-    `zeros(dim_m)` when `dim_m` is provided and `fixed_point` isn't. Users must provide at
-    least one of `dim_m` and `fixed_point`.
+  - `dim_m`: The dimension of the output of `m`, used only for the default `fixed_point`.
+    Users must provide at least one of `dim_m` and `fixed_point`.
+  - `fixed_point`: The fixed point, as a vector in the input space of `ϕ` and `m`; defaults
+    to `zeros(dim_m)`, which requires that `m` preserves the dimension of its input.
 """
 function AdditiveLyapunovNet(
         ϕ;
@@ -164,10 +157,10 @@ term will be strictly positive.
     Users may provide a function instead of a Lux layer, in which case it will be wrapped
     into a layer via
     [`Lux.WrappedFunction`](https://lux.csail.mit.edu/dev/api/Lux/layers#Misc.-Helper-Layers).
-  - `dim_m`: The dimension of the output of `m`; defaults to `length(fixed_point)` when
-    `fixed_point` is provided and `dim_m` isn't.
-  - `fixed_point`: A vector of length `dim_m` representing the fixed point; defaults to
-    `zeros(dim_m)` when `dim_m` is provided and `fixed_point` isn't.
+  - `dim_m`: The dimension of the output of `m`, used only for the default `fixed_point`.
+    Users must provide at least one of `dim_m` and `fixed_point`.
+  - `fixed_point`: The fixed point, as a vector in the input space of `ϕ` and `m`; defaults
+    to `zeros(dim_m)`, which requires that `m` preserves the dimension of its input.
 """
 function MultiplicativeLyapunovNet(
         ϕ;

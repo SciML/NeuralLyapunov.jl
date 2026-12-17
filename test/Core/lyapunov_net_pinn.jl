@@ -116,9 +116,40 @@ end
     @test res.objective < prob.f(prob.u0, prob.p)
 end
 
+@testset "$LyapunovNet with a feature map of another dimension" for LyapunovNet in (
+        AdditiveLyapunovNet, MultiplicativeLyapunovNet,
+    )
+    m(x) = vcat(x, x .^ 2)
+    net = LyapunovNet(Dense(1 => 1); fixed_point = [0.1], dim_m = 2, m)
+    ps, st = f64(Lux.setup(StableRNG(0), net))
+    @test only(first(net([0.1;;], ps, st))) == 0
+    @test only(first(net([1.0;;], ps, st))) > 0
+end
+
+@testset "Structure with the network at two points" begin
+    x0 = [0.1]
+    structure = NeuralLyapunovStructure(
+        (phi, x, x0) -> sum(abs2, phi(x) .- phi(x0)),
+        (phi, J, x, dxdt, x0) -> 2 * sum((phi(x) .- phi(x0)) .* (J(x) * dxdt)), 2
+    )
+    spec = NeuralLyapunovSpecification(
+        structure, DontCheckNonnegativity(), AsymptoticStability(; rectifier = identity)
+    )
+    f(x, p, t) = x .- x0
+    pde_system = NeuralLyapunovPDESystem(
+        f, [-1.0], [1.0], spec; fixed_point = x0, name = :two_points
+    )
+    disc = PhysicsInformedNN(Dense(1 => 2, tanh), GridTraining(0.5); init_params = [1.0, 2.0, 0.5, 0.0])
+    prob = discretize(pde_system, disc)
+    @test isfinite(prob.f(prob.u0, prob.p))
+    phi, θ = get_network_and_parameters(prob, prob.u0)
+    @test θ.φ1 === θ.φ2
+    V, _ = get_numerical_lyapunov_function(phi, θ, structure, f, x0)
+    @test V(x0) == 0
+    @test V([1.0]) > 0
+end
+
 @testset "Invalid arguments" begin
-    @test_throws DimensionMismatch AdditiveLyapunovNet(additive; dim_m = 3, fixed_point)
-    @test_throws DimensionMismatch MultiplicativeLyapunovNet(additive; dim_m = 3, fixed_point)
     @test_throws ArgumentError AdditiveLyapunovNet(additive)
     plain = Optimization.OptimizationProblem((u, p) -> sum(abs2, u), [1.0])
     @test_throws ArgumentError get_network_and_parameters(plain, [1.0])

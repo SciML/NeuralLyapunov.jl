@@ -49,7 +49,7 @@ MultiplicativeLyapunovNet
 
 Note that using [`NoAdditionalStructure`](@ref) with [`MultiplicativeLyapunovNet`](@ref) wrapping a Lux model ``\phi`` is the same as using [`PositiveSemiDefiniteStructure`](@ref) the same ``\phi``, but in the former the transformation is handled in the Lux ecosystem and in the latter the transformation is handled in the NeuralPDE/ModelingToolkit ecosystem.
 Similarly, using [`NonnegativeStructure`](@ref) with ``\phi(x) - \phi(x_0)`` is analogous to using [`NoAdditionalStructure`](@ref) with [`AdditiveLyapunovNet`](@ref).
-Because the NeuralPDE parser cannot process ``\phi`` being evaluated at two different points (in this case ``x`` and ``x_0``), we cannot represent this structure purely in the NeuralPDE/ModelingToolkit ecosystem.
+A custom structure can also evaluate ``\phi`` at both ``x`` and ``x_0`` symbolically; `AdditiveLyapunovNet` does so inside the Lux model.
 
 NeuralPDE's `PhysicsInformedNN` evaluates networks without Lux layer state, so every layer of ``\phi`` must be stateless.
 Layers that keep constants in their state, such as `Boltz.Layers.PeriodicEmbedding` and `Boltz.Layers.ShiftTo`, are not supported.
