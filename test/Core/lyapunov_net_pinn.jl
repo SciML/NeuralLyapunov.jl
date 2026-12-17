@@ -126,6 +126,36 @@ end
     @test only(first(net([1.0;;], ps, st))) > 0
 end
 
+@testset "Integer states and fixed points ($T)" for T in (Float32, Float64)
+    net = VanishAt(Dense(2 => 3, tanh), [1, 2])
+    ps, st = Lux.setup(StableRNG(0), net)
+    ps = T === Float64 ? f64(ps) : ps
+    y, _ = net([1, 2], ps, st)
+    @test y == zeros(3)
+    @test eltype(y) == T
+end
+
+@testset "VanishAt constructor" begin
+    dense = Dense(2 => 3)
+    @test VanishAt(dense, (0.0, 1.0)) == VanishAt(dense, [0.0, 1.0])
+    @test_throws MethodError VanishAt(dense, 0.0)
+end
+
+@testset "Moving a problem without collocation data" begin
+    spec = NeuralLyapunovSpecification(
+        NoAdditionalStructure(), DontCheckNonnegativity(check_fixed_point = true),
+        DontCheckDecrease()
+    )
+    pde_system = NeuralLyapunovPDESystem(
+        (x, p, t) -> -x, [-1.0], [1.0], spec; name = :point_conditions
+    )
+    disc = PhysicsInformedNN(Dense(1 => 1), GridTraining(0.5); init_params = [2.0, 3.0])
+    prob = discretize(pde_system, disc)
+    moved = NeuralLyapunov.move_to_device(prob, cpu_device())
+    @test typeof(moved.p) == typeof(prob.p)
+    @test moved.f(moved.u0, moved.p) == prob.f(prob.u0, prob.p) == 9
+end
+
 @testset "Structure with the network at two points" begin
     x0 = [0.1]
     structure = NeuralLyapunovStructure(

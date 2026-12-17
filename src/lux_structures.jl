@@ -12,31 +12,38 @@ the precision that `model` gives for `x`. The layer adds no Lux layer state, as 
 
 # Arguments
   - `model`: the Lux layer to evaluate; it must be stateless.
-  - `x0`: a vector with the length of the input of `model`.
+  - `x0`: a vector or tuple with the length of the input of `model`.
 """
 struct VanishAt{M, R} <: AbstractLuxWrapperLayer{:model}
     model::M
     ref::R
-end
 
-function VanishAt(model, x0::AbstractVector)
-    coords = Tuple(x0)
-    return VanishAt(model, isbits(coords) ? Val(coords) : coords)
+    VanishAt(model::M, ref::Val) where {M} = new{M, typeof(ref)}(model, ref)
+    function VanishAt(model::M, x0::Tuple) where {M}
+        ref = isbits(x0) ? Val(x0) : x0
+        return new{M, typeof(ref)}(model, ref)
+    end
 end
+VanishAt(model, x0::AbstractVector) = VanishAt(model, Tuple(x0))
 
 _coordinates(::Val{x0}) where {x0} = x0
 _coordinates(x0::Tuple) = x0
 
-# `x0` as a one-column matrix with the precision and device of `x`
-function _reference_column(x, ref)
-    x0 = collect(map(Base.Fix1(convert, float(eltype(x))), _coordinates(ref)))
+# `x0` as a one-column matrix with element type `T` on the device of `x`
+function _reference_column(x, ref, ::Type{T}) where {T}
+    x0 = collect(map(Base.Fix1(convert, T), _coordinates(ref)))
     return copyto!(similar(x, eltype(x0), (length(x0), 1)), x0)
 end
-ChainRulesCore.@non_differentiable _reference_column(::Any, ::Any)
+ChainRulesCore.@non_differentiable _reference_column(::Any, ::Any, ::Any)
+
+# Lux layers evaluate integer inputs in the precision of their parameters
+_reference_eltype(x, ϕx) = float(eltype(eltype(x) <: Integer ? ϕx : x))
+ChainRulesCore.@non_differentiable _reference_eltype(::Any, ::Any)
 
 function (s::VanishAt)(x::AbstractMatrix, ps, st)
-    ϕ0, st = s.model(_reference_column(x, s.ref), ps, st)
     ϕx, st = s.model(x, ps, st)
+    x0 = _reference_column(x, s.ref, _reference_eltype(x, ϕx))
+    ϕ0, st = s.model(x0, ps, st)
     return ϕx .- ϕ0, st
 end
 
