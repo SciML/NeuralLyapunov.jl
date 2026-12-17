@@ -413,9 +413,9 @@ function _benchmark(
         collocation points. Use `resampling = true` to draw new points at every iteration."
     end
     discretization = PhysicsInformedNN(chain, strategy; init_params)
-    opt_prob = match_parameter_precision(
-        discretize(pde_system, discretization; adtype), pde_system.ps
-    )
+    opt_prob = discretize(pde_system, discretization; adtype)
+    opt_prob.u0 === nothing && throw(ArgumentError("`chain` has no parameters to train."))
+    opt_prob = match_parameter_precision(opt_prob, pde_system.ps)
     if on_accelerator
         opt_prob = move_to_device(opt_prob, device)
     end

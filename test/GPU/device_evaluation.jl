@@ -3,7 +3,8 @@ using ForwardDiff: gradient, hessian
 using Lux: Chain, Dense, WrappedFunction, f64, initialparameters
 using MLDataDevices: get_device
 using NeuralLyapunov
-using NeuralPDE: GridTraining, PhysicsInformedNN, StochasticTraining, discretize
+using NeuralPDE: GridTraining, PhysicsInformedNN, StochasticTraining, discretize, pinn_metadata
+using SymbolicIndexingInterface: getp
 using OptimizationOptimisers: Adam
 using SciMLBase: solve
 using StableRNGs: StableRNG
@@ -41,6 +42,17 @@ function test_device_evaluation(device, on_device)
         @test Array(phi[1](device(states), params.φ1)) == states[1:1, :]
         lazy = transpose(-1.0:1.0:0.0)
         @test Array(phi[1](vcat(lazy, lazy), params.φ1)) == lazy
+
+        # A single network keeps its output on the device; a vector of networks does not
+        V, _ = get_numerical_lyapunov_function(
+            phi[1], params.φ1, NoAdditionalStructure(), sho, fixed_point
+        )
+        @test on_device(V(states))
+        @test Array(V(states)) == states[1:1, :]
+        V, _ = get_numerical_lyapunov_function(
+            phi[1:1], params, NoAdditionalStructure(), sho, fixed_point
+        )
+        @test V(states) isa Array
 
         for use_V̇_structure in (false, true)
             V, V̇ = get_numerical_lyapunov_function(
@@ -112,9 +124,17 @@ function test_float64_training(device, on_device)
         prob = NeuralLyapunov.move_to_device(host, get_device(device(host.u0)))
         @test on_device(prob.u0)
         @test Array(prob.u0) == host.u0
-        # Float32 collocation points would change the loss by a relative 1e-8 or more
+        for block in pinn_metadata(prob).blocks, sym in (block.xs, block.w)
+            sym === nothing && continue
+            data = getp(prob, sym)(prob)
+            @test on_device(data)
+            @test eltype(data) == Float64
+            @test Array(data) == getp(host, sym)(host)
+        end
+        # Float32 collocation points would change the loss by a relative 1e-8 or more; the
+        # device sums in another order
         @test host.f(host.u0, host.p) > 0
-        @test prob.f(prob.u0, prob.p) ≈ host.f(host.u0, host.p) rtol = 1.0e-12
+        @test prob.f(prob.u0, prob.p) ≈ host.f(host.u0, host.p) rtol = 1.0e-10
 
         res = solve(prob, Adam(0.01); maxiters = 2, wrap = Val(false))
         phi, params = get_network_and_parameters(prob, res)

@@ -92,14 +92,15 @@ phi, θ = get_network_and_parameters(prob, res)
 xs = lb[1]:Δx:ub[1]
 vs = lb[2]:Δv:ub[2]
 states = Iterators.map(collect, Iterators.product(xs, vs))
-V_samples_gpu = vec(V(reduce(hcat, states)))
+V_samples_structure = vec(V(reduce(hcat, states)))
 V̇_samples_structure = vec(V̇(reduce(hcat, states))) |> cpu_device()
 
 ###################### Get numerical numerical functions ######################
 # Repeated for code coverage purposes, but without using the V̇ structure
+# A single network keeps its output on the GPU
 (V, V̇) = get_numerical_lyapunov_function(
-    phi,
-    θ,
+    only(phi),
+    θ.φ1,
     structure,
     f,
     fixed_point
@@ -117,6 +118,8 @@ V̇_samples_gpu = vec(V̇(reduce(hcat, states)))
 const cpud = cpu_device()
 V_samples = V_samples_gpu |> cpud
 V̇_samples = V̇_samples_gpu |> cpud
+@test get_device_type(V_samples_gpu) <: CUDADevice
+@test V_samples_structure ≈ V_samples
 @test V̇_samples_structure ≈ V̇_samples rtol = 1.0e-3
 
 #################################### Tests ####################################

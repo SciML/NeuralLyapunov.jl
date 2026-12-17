@@ -11,7 +11,7 @@ function (φ::PINNOutput)(x::AbstractMatrix, θ)
             on_host = input_device === nothing || input_device isa CPUDevice
             source = on_host ? convert(Array, x) : x
             # Allocate with the input element type, including ForwardDiff dual numbers.
-            x = copyto!(device(similar(θ, eltype(x), size(x))), source)
+            x = copyto!(similar(θ, eltype(x), size(x)), source)
         end
     end
     return NeuralPDE.trial_function(φ.net, θ)(x)
@@ -71,7 +71,9 @@ function move_to_device(prob, device)
         sym => _to_device(device, getp(prob, sym)(prob)) for block in pinn_metadata(prob).blocks
             for sym in (block.xs, block.w) if sym !== nothing
     ]
-    return remake(prob; u0 = _to_device(device, prob.u0), p = data)
+    u0 = _to_device(device, prob.u0)
+    # Conditions at single points have no collocation data
+    return isempty(data) ? remake(prob; u0) : remake(prob; u0, p = data)
 end
 
 # `prob` with the values of the system parameters `ps` converted to the network precision.
@@ -92,6 +94,7 @@ _with_precision(::Type{T}, p::AbstractArray) where {T} = map(Base.Fix1(_with_pre
 function _network_init_params(chain, init_params)
     init_params isa NamedTuple || return init_params
     ks = keys(init_params)
+    isempty(ks) && return init_params
     ks == ntuple(i -> Symbol(:φ, i), length(ks)) || return init_params
     # A chain whose layers are named φ1, φ2, ... holds a `NamedTuple` for each layer.
     all(v -> v isa AbstractVector, values(init_params)) || return init_params

@@ -616,9 +616,24 @@ end
     @test only(out.V̇([1.0f0])) == 0
 end
 
+@testset "Parameterless network" begin
+    chain = WrappedFunction(x -> sum(abs2, x; dims = 1))
+    @test_throws "no parameters to train" decay_benchmark(
+        chain, GridTraining(0.5), CallbackFreeTestOptimizer(); init_params = (;)
+    )
+end
+
+# Global, because the ensemble simulation copies whatever the dynamics capture
+const POLICY_FIXED_POINTS = Set{Vector{Float64}}()
+function recording_control_structure(phi, x, x0)
+    x0 isa AbstractVector{<:AbstractFloat} && push!(POLICY_FIXED_POINTS, x0)
+    return phi(x) .* (x .- x0)
+end
+
 @testset "Float32 policy search with Float64 fixed point and mixed parameters" begin
+    empty!(POLICY_FIXED_POINTS)
     structure = add_policy_search(
-        NoAdditionalStructure(), 1; control_structure = (phi, x, x0) -> phi(x) .* (x .- x0)
+        NoAdditionalStructure(), 1; control_structure = recording_control_structure
     )
     chain = [Chain(Dense(1 => 4, tanh), Dense(4 => 1)) for _ in 1:2]
     out = benchmark(
@@ -630,7 +645,8 @@ end
     )
     @test eltype(out.θ.φ1) == Float32
     @test eltype(out.training_losses.Loss) == Float32
-    # The control input is zero at the user's fixed point
+    # Evaluation and simulation use the user's fixed point, where the control input is zero
+    @test POLICY_FIXED_POINTS == Set([[0.1]])
     @test only(out.V̇([0.1])) == 0
     @test only(out.V̇([0.5f0])) != 0
 end

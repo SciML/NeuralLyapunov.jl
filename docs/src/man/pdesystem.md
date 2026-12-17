@@ -41,7 +41,7 @@ data = [
     sym => gpud(getp(prob, sym)(prob))
     for block in blocks for sym in (block.xs, block.w) if sym !== nothing
 ]
-prob = remake(prob; u0 = gpud(prob.u0), p = data)
+prob = remake(prob; u0 = gpud(prob.u0), p = isempty(data) ? prob.p : data)
 
 # Draw new collocation points at every iteration
 resample = (state, loss) -> (resample!(state.p, pinn_metadata(prob)); false)

@@ -8,8 +8,10 @@ functions representing the Lyapunov function and its time derivative: ``V(x), V�
 These functions can operate on a state vector or columnwise on a matrix of state vectors.
 
 The parameters `θ` of the neural network that are used in the returned functions remain on
-the same device (e.g., CPU or GPU) as they are passed in. If `θ` is on the GPU, users must
-ensure that `dynamics` can operate on GPU arrays (e.g., be careful about scalar indexing).
+the same device (e.g., CPU or GPU) as they are passed in. If `phi` is a `Vector`, the network
+output is copied to the CPU. If `phi` is a function and `θ` is on the GPU, the output stays
+there, and users must ensure that `structure` and `dynamics` can operate on GPU arrays (e.g.,
+be careful about scalar indexing).
 
 # Positional Arguments
   - `phi`: the neural network, represented as a `Vector` of functions `phi[i](x, θ[:φi])`
