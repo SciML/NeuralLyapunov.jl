@@ -613,3 +613,28 @@ end
         StochasticTraining(4), CallbackFreeTestOptimizer()
     )
 end
+
+@testset "Float32 networks with Float64 system parameters" begin
+    damped(x, p, t) = [x[2], -p[1] * x[1] - p[2] * x[2]]
+    chain = [Chain(Dense(2 => 8, tanh), Dense(8 => 1)) for _ in 1:2]
+    init_params = [Lux.initialparameters(StableRNG(i), chain[i]) for i in 1:2]
+    out = benchmark(
+        damped, [-1.0, -1.0], [1.0, 1.0], decay_spec(NonnegativeStructure(2)),
+        chain, QuasiRandomTraining(64), Adam(0.01f0); p = [1.0, 1.0], init_params,
+        optimization_args = (; maxiters = 3), n = 4, simulation_time = 1.0,
+        ensemble_alg = EnsembleSerial(), log_frequency = 1
+    )
+    @test eltype(out.θ.φ1) == Float32
+    # A loss computed in Float32 survives the round trip
+    @test all(l -> l == Float32(l), out.training_losses.Loss)
+end
+
+@testset "Differentiation backend $(nameof(typeof(adtype)))" for adtype in (
+        AutoZygote(), AutoForwardDiff(),
+    )
+    out = decay_benchmark(
+        Dense(1 => 2, tanh), GridTraining(0.5), Adam(0.01); dim_output = 2, adtype,
+        optimization_args = (; maxiters = 3), log_frequency = 1
+    )
+    @test issorted(out.training_losses.Loss; rev = true)
+end

@@ -67,6 +67,18 @@ function move_to_device(prob, device)
     return remake(prob; u0 = _to_device(device, prob.u0), p = data)
 end
 
+# `prob` with the floating-point values of the system parameters `ps` converted to the network
+# precision. Enzyme can abort the process on a loss that mixes precisions.
+function match_parameter_precision(prob, ps)
+    T = eltype(prob.u0)
+    isempty(ps) && return prob
+    return remake(prob; p = [p => _with_precision(T, getp(prob, p)(prob)) for p in ps])
+end
+
+_with_precision(T, p) = p
+_with_precision(::Type{T}, p::AbstractFloat) where {T} = T(p)
+_with_precision(::Type{T}, p::AbstractArray{<:AbstractFloat}) where {T} = convert(AbstractArray{T}, p)
+
 # `init_params` in the layout `PhysicsInformedNN` takes, given either that layout or the
 # parameters returned by `get_network_and_parameters`. A single chain with several outputs
 # has the same parameter vector under every key.

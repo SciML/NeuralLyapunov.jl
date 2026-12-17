@@ -415,7 +415,9 @@ function _benchmark(
     end
     init_params = _network_init_params(chain, cpud(init_params))
     discretization = PhysicsInformedNN(chain, strategy; init_params)
-    opt_prob = discretize(pde_system, discretization; adtype)
+    opt_prob = match_parameter_precision(
+        discretize(pde_system, discretization; adtype), pde_system.ps
+    )
     if on_accelerator
         opt_prob = move_to_device(opt_prob, device)
     end
@@ -429,6 +431,8 @@ function _benchmark(
     phi, θ = get_network_and_parameters(opt_prob, training.value)
     θ = θ |> cpud
     T = eltype(first(θ))
+    # Evaluate and simulate the system that was trained on
+    p = _with_precision(T, p)
 
     V, V̇ = get_numerical_lyapunov_function(
         phi,
