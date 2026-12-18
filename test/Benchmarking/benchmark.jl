@@ -658,6 +658,23 @@ end
     @test eltype(out.θ.φ1) == Float32
 end
 
+@testset "Network dimension probe uses the initial weights" begin
+    chain = Chain(Dense(1 => 1), WrappedFunction(x -> log1p.(x)))
+    run(; kwargs...) = benchmark(
+        (x, p, t) -> 5 .- x, [4.0], [6.0], decay_spec(NoAdditionalStructure()),
+        chain, GridTraining(0.25), Adam(0.001);
+        fixed_point = [5.0], n = 4, simulation_time = 1.0, ensemble_alg = EnsembleSerial(),
+        optimization_args = (; maxiters = 3), kwargs...
+    )
+    out = run(; rng = StableRNG(42))
+    for result in (out, run(; init_params = out.θ))
+        @test size(result.data, 1) == 4
+        @test isfinite(only(result.V̇([4.5])))
+        w, b = result.θ.φ1
+        @test only(result.V([5.0])) ≈ log1p(5w + b)
+    end
+end
+
 @testset "Network output dimensions" begin
     @test_throws DimensionMismatch decay_benchmark(
         Dense(1 => 2), GridTraining(0.5), CallbackFreeTestOptimizer()
@@ -665,6 +682,9 @@ end
     @test_throws DimensionMismatch decay_benchmark(
         [Dense(1 => 2), Dense(1 => 1)], GridTraining(0.5), CallbackFreeTestOptimizer();
         dim_output = 2
+    )
+    @test_throws DimensionMismatch decay_benchmark(
+        Dense(1 => 1), GridTraining(0.5), CallbackFreeTestOptimizer(); dim_output = 2
     )
 end
 

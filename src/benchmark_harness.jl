@@ -407,8 +407,13 @@ function _benchmark(
     if adtype === nothing && on_accelerator
         adtype = DifferentiationInterface.AutoZygote()
     end
-    if chain isa AbstractVector && any(iszero ∘ LuxCore.parameterlength, chain)
-        throw(
+    separate_networks = chain isa AbstractVector
+    noutputs = get_network_dim(spec.structure)
+    if separate_networks
+        length(chain) == noutputs || throw(
+            DimensionMismatch("The structure needs $noutputs networks, but `chain` has $(length(chain)).")
+        )
+        any(iszero ∘ LuxCore.parameterlength, chain) && throw(
             ArgumentError(
                 "Every network in `chain` needs parameters. Combine a network without \
                 parameters with a trained one, e.g., with `Lux.Parallel(vcat, ...)`."
@@ -416,7 +421,6 @@ function _benchmark(
         )
     end
     init_params = _network_init_params(chain, cpud(init_params))
-    _check_output_dims(chain, spec.structure, lb, ub, fixed_point, init_params)
     if strategy isa QuasiRandomTraining && !strategy.resampling && strategy.minibatch > 1
         @warn "NeuralPDE ignores `minibatch` for PDEs, so training uses one fixed set of \
         collocation points. Use `resampling = true` to draw new points at every iteration."
@@ -424,6 +428,7 @@ function _benchmark(
     discretization = PhysicsInformedNN(chain, strategy; init_params)
     opt_prob = discretize(pde_system, discretization; adtype)
     opt_prob.u0 === nothing && throw(ArgumentError("`chain` has no parameters to train."))
+    _check_output_dims(opt_prob, separate_networks, noutputs, lb, ub, fixed_point)
     opt_prob = match_parameter_precision(opt_prob, pde_system.ps)
     # Evaluation uses the system parameters of training, whatever the optimizer returns
     p = _with_precision(eltype(opt_prob.u0), p)
@@ -630,36 +635,30 @@ function simulate_ensemble(
     return (; endpoints, actual, predicted, evaluation_time)
 end
 
-# The networks must give one output for each output of the structure
-function _check_output_dims(chain, structure, lb, ub, fixed_point, init_params)
-    parameter_type = if init_params isa AbstractVector && !(eltype(init_params) <: Number)
-        mapreduce(float ∘ recursive_eltype, promote_type, init_params; init = Bool)
-    else
-        recursive_eltype(init_params)
-    end
-    T = float(parameter_type)
+# Use the discretized network to probe with the same weights and precision as training.
+function _check_output_dims(prob, separate_networks, noutputs, lb, ub, fixed_point)
+    T = eltype(prob.u0)
     point = map(lb, ub, fixed_point) do a, b, x0
         lo, hi = T(a), T(b)
         isfinite(lo) && isfinite(hi) ? clamp(lo / 2 + hi / 2, lo, hi) : clamp(T(x0), lo, hi)
     end
     x = reshape(collect(point), :, 1)
-    dims = map(c -> _output_length(c, x), chain isa AbstractVector ? chain : [chain])
-    n = get_network_dim(structure)
-    expected = chain isa AbstractVector ? fill(1, n) : [n]
+    networks = pinn_metadata(prob).networks
+    # A shared network appears once per output, but its callable returns all outputs.
+    state = ProblemState(; u = prob.u0, p = prob.p)
+    dims = map(separate_networks ? networks : (first(networks),)) do net
+        model = getp(prob, net.NN)(prob)
+        weights = getsym(prob, net.θ)(state)
+        return size(model(x, weights), 1)
+    end
+    expected = separate_networks ? fill(1, noutputs) : (noutputs,)
     dims == expected || throw(
         DimensionMismatch(
-            "The structure needs $n network outputs, as $(expected) per network, but `chain` \
+            "The structure needs $noutputs network outputs, as $(expected) per network, but `chain` \
             gives $(dims)."
         )
     )
     return nothing
-end
-
-function _output_length(chain, x)
-    rng = StableRNG(0)
-    ps = _with_precision(eltype(x), LuxCore.initialparameters(rng, chain))
-    st = LuxCore.initialstates(rng, chain)
-    return size(first(chain(x, ps, st)), 1)
 end
 
 function get_init_params(chain, rng)
