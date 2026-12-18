@@ -4,7 +4,10 @@ end
 
 function (φ::PINNOutput)(x::AbstractMatrix, θ)
     device = get_device(θ)
-    if _is_accelerator(device)
+    if !_is_accelerator(device)
+        # Host parameters evaluate inputs on the host
+        _is_accelerator(get_device(x)) && (x = cpu_device()(x))
+    elseif _is_accelerator(device)
         input_device = get_device(x)
         if device != input_device
             # `get_device` finds no device for lazy arrays such as an adjoint range.
@@ -86,7 +89,9 @@ end
 
 _with_precision(T, p) = p
 _with_precision(::Type{T}, p::Real) where {T} = T(p)
-_with_precision(::Type{T}, p::AbstractArray) where {T} = map(Base.Fix1(_with_precision, T), p)
+function _with_precision(::Type{T}, p::Union{AbstractArray, Tuple, NamedTuple}) where {T}
+    return map(Base.Fix1(_with_precision, T), p)
+end
 
 # `init_params` in the layout `PhysicsInformedNN` takes, given either that layout, the
 # parameters returned by `get_network_and_parameters`, or a `ComponentArray` with an entry
@@ -96,21 +101,47 @@ _network_keys(n) = ntuple(i -> Symbol(:φ, i), n)
 
 function _network_init_params(chain::AbstractVector, init_params)
     ks = _network_keys(length(chain))
-    propertynames(init_params) == ks || return init_params
-    return [getproperty(init_params, k) for k in ks]
+    if propertynames(init_params) == ks
+        init_params = [getproperty(init_params, k) for k in ks]
+    end
+    init_params isa AbstractVector || return init_params
+    return map(_lux_order, chain, init_params)
 end
 
 function _network_init_params(chain, init_params)
     init_params isa NamedTuple || return init_params
     ks = keys(init_params)
     isempty(ks) && return init_params
-    ks == _network_keys(length(ks)) || return init_params
     # Lux parameters of layers named φ1, φ2, ... do not each hold the whole parameter vector
     n = LuxCore.parameterlength(chain)
-    all(v -> v isa AbstractVector && length(v) == n, values(init_params)) ||
-        return init_params
-    allequal(values(init_params)) || throw(
-        ArgumentError("The outputs of a single network must have equal entries in `init_params`.")
-    )
-    return first(init_params)
+    if ks == _network_keys(length(ks)) &&
+            all(v -> v isa AbstractVector && length(v) == n, values(init_params))
+        allequal(values(init_params)) || throw(
+            ArgumentError(
+                "The outputs of a single network must have equal entries in `init_params`."
+            )
+        )
+        return first(init_params)
+    end
+    return _lux_order(chain, init_params)
 end
+
+# NeuralPDE flattens structured parameters in their own field order but rebuilds them in the
+# order of `LuxCore.initialparameters`, so the fields must come in that order.
+function _lux_order(chain, init_params::NamedTuple)
+    return _lux_order(LuxCore.initialparameters(StableRNG(0), chain), init_params, ())
+end
+_lux_order(chain, init_params) = init_params
+
+function _lux_order(template::NamedTuple, ps::NamedTuple, path)
+    issetequal(keys(template), keys(ps)) || throw(
+        ArgumentError(
+            "`init_params$(join(map(k -> ".$k", path)))` has the fields $(keys(ps)), but the \
+            network has $(keys(template))."
+        )
+    )
+    return NamedTuple{keys(template)}(
+        map(k -> _lux_order(template[k], ps[k], (path..., k)), keys(template))
+    )
+end
+_lux_order(template, ps, path) = ps

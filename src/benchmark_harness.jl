@@ -78,13 +78,13 @@ the user or generated automatically).
   - `state_syms`: an array of the `Symbol` representing each state; not used when `dynamics
     isa System` (in that case, the symbols from `dynamics` are used); if `dynamics` is an
     `ODEFunction` or an `ODEInputFunction`, the symbols stored there are used, unless
-    overridden here; if not provided here and cannot be inferred, `[:state1, :state2, ...]`
-    will be used.
+    overridden here; if not provided here and cannot be inferred, `[:x1, :x2, ...]` will be
+    used.
   - `parameter_syms`: an array of the `Symbol` representing each parameter; not used when
     `dynamics isa System` (in that case, the symbols from `dynamics` are used); if
     `dynamics` is an `ODEFunction` or an `ODEInputFunction`, the symbols stored there are
     used, unless overridden here; if not provided here and cannot be inferred,
-    `[:param1, :param2, ...]` will be used.
+    `[:p1, :p2, ...]` will be used.
   - `optimization_args`: arguments to be passed into the optimization solver, as a vector of
     `Pair`s or a `NamedTuple`. For more information, see the
     [Optimization.jl docs](https://docs.sciml.ai/Optimization/stable/API/solve/).
@@ -415,6 +415,7 @@ function _benchmark(
             )
         )
     end
+    _check_output_dims(chain, spec.structure, length(lb))
     init_params = _network_init_params(chain, cpud(init_params))
     if strategy isa QuasiRandomTraining && !strategy.resampling && strategy.minibatch > 1
         @warn "NeuralPDE ignores `minibatch` for PDEs, so training uses one fixed set of \
@@ -424,6 +425,8 @@ function _benchmark(
     opt_prob = discretize(pde_system, discretization; adtype)
     opt_prob.u0 === nothing && throw(ArgumentError("`chain` has no parameters to train."))
     opt_prob = match_parameter_precision(opt_prob, pde_system.ps)
+    # Evaluation uses the system parameters of training, whatever the optimizer returns
+    p = _with_precision(eltype(opt_prob.u0), p)
     if on_accelerator
         opt_prob = move_to_device(opt_prob, device)
     end
@@ -439,8 +442,6 @@ function _benchmark(
     θ = θ |> cpud
     T = eltype(first(θ))
     # Evaluate and simulate the system that was trained on
-    p = _with_precision(T, p)
-
     V, V̇ = get_numerical_lyapunov_function(
         phi,
         θ,
@@ -627,6 +628,27 @@ function simulate_ensemble(
     actual = endpoint_check.(endpoints)
 
     return (; endpoints, actual, predicted, evaluation_time)
+end
+
+# The networks must give one output for each output of the structure
+function _check_output_dims(chain, structure, state_dim)
+    x = zeros(state_dim)
+    dims = map(c -> _output_length(c, x), chain isa AbstractVector ? chain : [chain])
+    n = get_network_dim(structure)
+    expected = chain isa AbstractVector ? fill(1, n) : [n]
+    dims == expected || throw(
+        DimensionMismatch(
+            "The structure needs $n network outputs, as $(expected) per network, but `chain` \
+            gives $(dims)."
+        )
+    )
+    return nothing
+end
+
+function _output_length(chain, x)
+    rng = StableRNG(0)
+    ps, st = LuxCore.initialparameters(rng, chain), LuxCore.initialstates(rng, chain)
+    return length(first(chain(x, ps, st)))
 end
 
 function get_init_params(chain, rng)

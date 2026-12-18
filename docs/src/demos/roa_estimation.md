@@ -92,7 +92,7 @@ using Random
 Random.seed!(200)
 ```
 
-In this example, we set up the dynamics as a Julia function and don't bother specifying the symbols for the variables (so ``x`` will be called the default `state1` in the PDESystem).
+In this example, we set up the dynamics as a Julia function and don't bother specifying the symbols for the variables (so ``x`` will be called the default `x1` in the PDESystem).
 
 ```@example RoA
 f(x, p, t) = -x .+ x .^ 3

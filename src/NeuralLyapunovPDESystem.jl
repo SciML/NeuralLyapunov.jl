@@ -34,10 +34,6 @@ Construct a `ModelingToolkit.PDESystem` representing the specified neural Lyapun
     `dynamics` is an `ODEFunction` or an `ODEInputFunction`, the symbols stored there are
     used, unless overridden here; if not provided here and cannot be inferred,
     `[:p1, :p2, ...]` will be used.
-  - `policy_search::Bool`: whether or not to include a loss term enforcing `fixed_point` to
-    actually be a fixed point; defaults to `false`; when `dynamics isa System`, the value
-    is inferred by the presence of unbound inputs and when `dynamics` is an `ODEFunction` or
-    an `ODEInputFunction`, the value is inferred by the type of `dynamics`.
   - `name`: the name of the constructed `PDESystem`.
 """
 function NeuralLyapunovPDESystem(

@@ -600,6 +600,17 @@ Lux.initialparameters(::AbstractRNG, ::NetworkNamedParameters) = (; φ1 = [1.0],
     @test out.θ.φ1 == [1.0, 2.0]
 end
 
+@testset "Parameter fields in another order" begin
+    weight, bias = [2.0;;], [5.0]
+    run(init_params) = decay_benchmark(
+        Dense(1 => 1), GridTraining(0.5), CallbackFreeTestOptimizer(); init_params
+    )
+    out = run((; bias, weight))
+    @test only(out.V([3.0])) == 11
+    @test out.θ == run((; weight, bias)).θ
+    @test_throws "has the fields" run((; weight))
+end
+
 @testset "Parameters saved by NeuralLyapunov 0.4" begin
     chain = [Dense(1 => 1, tanh), Dense(1 => 1)]
     ps = [f64(Lux.initialparameters(StableRNG(i), chain[i])) for i in 1:2]
@@ -608,6 +619,45 @@ end
         chain, GridTraining(0.5), CallbackFreeTestOptimizer(); dim_output = 2, init_params
     ).θ
     @test run(saved) == run(ps)
+end
+
+@testset "Network output dimensions" begin
+    @test_throws DimensionMismatch decay_benchmark(
+        Dense(1 => 2), GridTraining(0.5), CallbackFreeTestOptimizer()
+    )
+    @test_throws DimensionMismatch decay_benchmark(
+        [Dense(1 => 2), Dense(1 => 1)], GridTraining(0.5), CallbackFreeTestOptimizer();
+        dim_output = 2
+    )
+end
+
+# Returns the trained parameters in Float64, as NLopt does
+struct WideningTestOptimizer end
+SciMLBase.allowscallback(::WideningTestOptimizer) = false
+SciMLBase.requiresbounds(::WideningTestOptimizer) = false
+SciMLBase.allowsbounds(::WideningTestOptimizer) = false
+
+function SciMLBase.__solve(
+        prob::SciMLBase.OptimizationProblem, opt::WideningTestOptimizer;
+        maxiters = nothing, kwargs...
+    )
+    cache = Optimization.OptimizationCache(prob, opt; maxiters, kwargs...)
+    u = Float64.(prob.u0)
+    return SciMLBase.build_solution(cache, opt, u, prob.f(prob.u0, prob.p))
+end
+
+@testset "Evaluation keeps the parameters of training for wider results" begin
+    # Both parameters round to the same Float32
+    out = benchmark(
+        (x, p, t) -> (p[1] - p[2]) .* x, [-1.0], [1.0], decay_spec(NoAdditionalStructure()),
+        Dense(1 => 1), GridTraining(0.5), WideningTestOptimizer();
+        p = [100000001.0, 100000000.0], n = 4,
+        init_params = (; weight = [1.0f0;;], bias = [0.0f0]), simulation_time = 0.1,
+        ensemble_alg = EnsembleSerial()
+    )
+    @test eltype(out.θ.φ1) == Float64
+    @test only(out.V̇([1.0])) == 0
+    @test Matrix(out.data[:, r"^Final "]) == Matrix(out.data[:, r"^Initial "])
 end
 
 @testset "Network without parameters" begin
@@ -781,7 +831,9 @@ end
         Dense(1 => 2, tanh), GridTraining(0.5), Adam(0.01); dim_output = 2, adtype,
         optimization_args = (; maxiters = 3), log_frequency = 1
     )
-    @test issorted(out.training_losses.Loss; rev = true)
+    losses = out.training_losses.Loss
+    @test length(losses) == 3 && all(isfinite, losses)
+    @test issorted(losses; rev = true) && last(losses) < first(losses)
 end
 
 @testset "Simulated policy keeps a small control correction" begin

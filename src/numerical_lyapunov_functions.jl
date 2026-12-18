@@ -107,18 +107,21 @@ function get_numerical_lyapunov_function(
             get_V̇_from_deriv(
                 V,
                 dynamics,
-                copy(p),
+                _copy(p),
                 deriv,
                 get_control_structure(structure),
                 control_network,
                 copy(fixed_point)
             )
         else
-            get_V̇_from_deriv(V, dynamics, copy(p), deriv)
+            get_V̇_from_deriv(V, dynamics, _copy(p), deriv)
         end
         return V, V̇
     end
 end
+
+_copy(p) = copy(p)
+_copy(p::Union{Tuple, NamedTuple}) = p
 
 function get_numerical_V(V_structure, net, x0)
     V(x::AbstractVector) = V_structure(net, x, x0)

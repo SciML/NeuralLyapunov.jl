@@ -135,6 +135,13 @@ end
     @test eltype(y) == T
 end
 
+@testset "Integer states through a feature map" begin
+    m = WrappedFunction(x -> Float32.(1.0e8 .* (x ./ 10 .- 0.1)))
+    net = VanishAt(m, [1])
+    ps, st = Lux.setup(StableRNG(0), net)
+    @test first(net([1], ps, st)) == Float32[0]
+end
+
 @testset "VanishAt constructor" begin
     dense = Dense(2 => 3)
     @test VanishAt(dense, (0.0, 1.0)) == VanishAt(dense, [0.0, 1.0])

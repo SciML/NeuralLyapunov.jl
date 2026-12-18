@@ -40,6 +40,9 @@ function test_device_evaluation(device, on_device)
         @test on_device(output)
         @test Array(output) == states[1:1, 1:2]
         @test Array(phi[1](device(states), params.φ1)) == states[1:1, :]
+        # Host parameters evaluate device inputs on the host
+        host_params = Array(params.φ1)
+        @test phi[1](device(states), host_params) == states[1:1, :]
         # `get_device` finds no device for a lazy array
         lazy = transpose(reshape(-1.0:0.5:0.5, 2, 2))
         @test get_device(lazy) === nothing
