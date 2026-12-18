@@ -407,6 +407,14 @@ function _benchmark(
     if adtype === nothing && on_accelerator
         adtype = DifferentiationInterface.AutoZygote()
     end
+    if chain isa AbstractVector && any(iszero ∘ LuxCore.parameterlength, chain)
+        throw(
+            ArgumentError(
+                "Every network in `chain` needs parameters. Combine a network without \
+                parameters with a trained one, e.g., with `Lux.Parallel(vcat, ...)`."
+            )
+        )
+    end
     init_params = _network_init_params(chain, cpud(init_params))
     if strategy isa QuasiRandomTraining && !strategy.resampling && strategy.minibatch > 1
         @warn "NeuralPDE ignores `minibatch` for PDEs, so training uses one fixed set of \
@@ -444,8 +452,9 @@ function _benchmark(
 
     if neural_controller(spec.structure)
         f = let _f = f, u = get_policy(phi, θ, spec.structure; fixed_point)
-            # The solver needs a derivative with the precision of the state
-            ODEFunction((x, _p, t) -> _f(x, eltype(x).(u(x)), _p, t))
+            # The solver needs a derivative with the precision of the state; rounding `u`
+            # instead could change the dynamics
+            ODEFunction((x, _p, t) -> eltype(x).(_f(x, u(x), _p, t)))
         end
     end
 

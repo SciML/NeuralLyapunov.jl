@@ -3,7 +3,9 @@
 """
     VanishAt(model, x0)
 
-Lux layer computing `model(x) - model(x0)`, which is exactly zero at `x0`.
+Lux layer computing `model(x) - model(x0)`, which is exactly zero at `x0` when `x0` is
+evaluated on its own. In a batch of several states, `model` may round differently, so the
+value at `x0` can differ from zero by rounding error.
 
 Use it for a network that must vanish at the fixed point, such as a controller that should
 apply no input at the equilibrium. `x0` is converted to the precision of `x`; the output has

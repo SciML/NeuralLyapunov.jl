@@ -5,6 +5,7 @@ using ModelingToolkit: unbound_inputs, mtkcompile, unknowns, @mtkcompile, @named
 import Boltz.Layers: MLP
 using OptimizationOptimisers: Adam
 using StableRNGs, Random
+using ComponentArrays: ComponentArray
 using Test
 
 include(joinpath(@__DIR__, "..", "periodic_embedding.jl"))
@@ -589,6 +590,36 @@ end
     @test length(out.θ.φ1) == 7
 end
 
+# A layer whose own parameters are named like networks
+struct NetworkNamedParameters <: Lux.AbstractLuxLayer end
+Lux.initialparameters(::AbstractRNG, ::NetworkNamedParameters) = (; φ1 = [1.0], φ2 = [2.0])
+(::NetworkNamedParameters)(x, ps, st) = ps.φ1 .* x .+ ps.φ2 .* x .^ 2, st
+
+@testset "Parameters named like networks" begin
+    out = decay_benchmark(NetworkNamedParameters(), GridTraining(0.5), CallbackFreeTestOptimizer())
+    @test out.θ.φ1 == [1.0, 2.0]
+end
+
+@testset "Parameters saved by NeuralLyapunov 0.4" begin
+    chain = [Dense(1 => 1, tanh), Dense(1 => 1)]
+    ps = [f64(Lux.initialparameters(StableRNG(i), chain[i])) for i in 1:2]
+    saved = ComponentArray(; φ1 = ComponentArray(ps[1]), φ2 = ComponentArray(ps[2]))
+    run(init_params) = decay_benchmark(
+        chain, GridTraining(0.5), CallbackFreeTestOptimizer(); dim_output = 2, init_params
+    ).θ
+    @test run(saved) == run(ps)
+end
+
+@testset "Network without parameters" begin
+    structure = add_policy_search(NoAdditionalStructure(), 1)
+    @test_throws "needs parameters" benchmark(
+        (x, u, p, t) -> u, [-1.0], [1.0], decay_spec(structure),
+        [Dense(1 => 1), WrappedFunction(x -> -x)], GridTraining(0.5),
+        CallbackFreeTestOptimizer(); n = 4, simulation_time = 1.0,
+        ensemble_alg = EnsembleSerial()
+    )
+end
+
 @testset "Arguments per optimization pass ($(eltype(args)))" for args in (
         [(; maxiters = 2), (; maxiters = 3)], [Dict(:maxiters => 2), Dict(:maxiters => 3)],
         [[:maxiters => 2], [:maxiters => 3]], [(; maxiters = 2), [:maxiters => 3]],
@@ -724,12 +755,47 @@ end
     @test unique(loss_types) == [Float32]
 end
 
+# Records the differentiation backend of the problem it solves
+struct ADTypeRecorder
+    adtype::Base.RefValue{Any}
+end
+SciMLBase.allowscallback(::ADTypeRecorder) = false
+SciMLBase.requiresbounds(::ADTypeRecorder) = false
+SciMLBase.allowsbounds(::ADTypeRecorder) = false
+
+function SciMLBase.__solve(
+        prob::SciMLBase.OptimizationProblem, opt::ADTypeRecorder; maxiters = nothing, kwargs...
+    )
+    opt.adtype[] = prob.f.adtype
+    cache = Optimization.OptimizationCache(prob, opt; maxiters, kwargs...)
+    return SciMLBase.build_solution(cache, opt, copy(prob.u0), prob.f(prob.u0, prob.p))
+end
+
 @testset "Differentiation backend $(nameof(typeof(adtype)))" for adtype in (
         AutoZygote(), AutoForwardDiff(),
     )
+    recorder = ADTypeRecorder(Ref{Any}(nothing))
+    decay_benchmark(Dense(1 => 2, tanh), GridTraining(0.5), recorder; dim_output = 2, adtype)
+    @test recorder.adtype[] == adtype
     out = decay_benchmark(
         Dense(1 => 2, tanh), GridTraining(0.5), Adam(0.01); dim_output = 2, adtype,
         optimization_args = (; maxiters = 3), log_frequency = 1
     )
     @test issorted(out.training_losses.Loss; rev = true)
+end
+
+@testset "Simulated policy keeps a small control correction" begin
+    # In Float32, 1e8 - x rounds to 1e8 and the state would not move
+    structure = add_policy_search(
+        NoAdditionalStructure(), 1; control_structure = (phi, x, x0) -> 1.0e8 .- x
+    )
+    chain = [Dense(1 => 1) for _ in 1:2]
+    out = benchmark(
+        (x, u, p, t) -> u .- eltype(u)(1.0e8), [-1.0], [1.0], decay_spec(structure), chain,
+        GridTraining(0.5), CallbackFreeTestOptimizer(); n = 4, simulation_time = 20.0,
+        init_params = [Lux.initialparameters(StableRNG(i), chain[i]) for i in 1:2],
+        ensemble_alg = EnsembleSerial()
+    )
+    @test eltype(out.θ.φ1) == Float32
+    @test all(x -> abs(x) < 1.0e-3, Matrix(out.data[:, r"^Final "]))
 end

@@ -40,8 +40,10 @@ function test_device_evaluation(device, on_device)
         @test on_device(output)
         @test Array(output) == states[1:1, 1:2]
         @test Array(phi[1](device(states), params.φ1)) == states[1:1, :]
-        lazy = transpose(-1.0:1.0:0.0)
-        @test Array(phi[1](vcat(lazy, lazy), params.φ1)) == lazy
+        # `get_device` finds no device for a lazy array
+        lazy = transpose(reshape(-1.0:0.5:0.5, 2, 2))
+        @test get_device(lazy) === nothing
+        @test Array(phi[1](lazy, params.φ1)) == lazy[1:1, :]
 
         # A single network keeps its output on the device; a vector of networks does not
         V, _ = get_numerical_lyapunov_function(

@@ -88,17 +88,27 @@ _with_precision(T, p) = p
 _with_precision(::Type{T}, p::Real) where {T} = T(p)
 _with_precision(::Type{T}, p::AbstractArray) where {T} = map(Base.Fix1(_with_precision, T), p)
 
-# `init_params` in the layout `PhysicsInformedNN` takes, given either that layout or the
-# parameters returned by `get_network_and_parameters`. A single chain with several outputs
-# has the same parameter vector under every key.
+# `init_params` in the layout `PhysicsInformedNN` takes, given either that layout, the
+# parameters returned by `get_network_and_parameters`, or a `ComponentArray` with an entry
+# `φi` for each network. The entries for a single chain with several outputs each hold the
+# chain's full parameter vector.
+_network_keys(n) = ntuple(i -> Symbol(:φ, i), n)
+
+function _network_init_params(chain::AbstractVector, init_params)
+    ks = _network_keys(length(chain))
+    propertynames(init_params) == ks || return init_params
+    return [getproperty(init_params, k) for k in ks]
+end
+
 function _network_init_params(chain, init_params)
     init_params isa NamedTuple || return init_params
     ks = keys(init_params)
     isempty(ks) && return init_params
-    ks == ntuple(i -> Symbol(:φ, i), length(ks)) || return init_params
-    # A chain whose layers are named φ1, φ2, ... holds a `NamedTuple` for each layer.
-    all(v -> v isa AbstractVector, values(init_params)) || return init_params
-    chain isa AbstractVector && return collect(values(init_params))
+    ks == _network_keys(length(ks)) || return init_params
+    # Lux parameters of layers named φ1, φ2, ... do not each hold the whole parameter vector
+    n = LuxCore.parameterlength(chain)
+    all(v -> v isa AbstractVector && length(v) == n, values(init_params)) ||
+        return init_params
     allequal(values(init_params)) || throw(
         ArgumentError("The outputs of a single network must have equal entries in `init_params`.")
     )
