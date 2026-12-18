@@ -31,7 +31,7 @@ using OrdinaryDiffEqTsit5: AutoTsit5
 using OrdinaryDiffEqRosenbrock: Rosenbrock23
 import LuxCore
 using LuxCore: AbstractLuxWrapperLayer
-using Lux: Chain, Parallel, NoOpLayer, WrappedFunction, f16, f32, f64
+using Lux: Chain, Parallel, NoOpLayer, WrappedFunction, f16, f32, f64, recursive_eltype
 using MLDataDevices: CPUDevice, cpu_device, get_device
 using StableRNGs: StableRNG
 using QuasiMonteCarlo: sample, LatinHypercubeSample

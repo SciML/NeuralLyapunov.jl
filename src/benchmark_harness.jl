@@ -415,8 +415,8 @@ function _benchmark(
             )
         )
     end
-    _check_output_dims(chain, spec.structure, length(lb))
     init_params = _network_init_params(chain, cpud(init_params))
+    _check_output_dims(chain, spec.structure, lb, ub, fixed_point, init_params)
     if strategy isa QuasiRandomTraining && !strategy.resampling && strategy.minibatch > 1
         @warn "NeuralPDE ignores `minibatch` for PDEs, so training uses one fixed set of \
         collocation points. Use `resampling = true` to draw new points at every iteration."
@@ -631,8 +631,18 @@ function simulate_ensemble(
 end
 
 # The networks must give one output for each output of the structure
-function _check_output_dims(chain, structure, state_dim)
-    x = zeros(state_dim)
+function _check_output_dims(chain, structure, lb, ub, fixed_point, init_params)
+    parameter_type = if init_params isa AbstractVector && !(eltype(init_params) <: Number)
+        mapreduce(float ∘ recursive_eltype, promote_type, init_params; init = Bool)
+    else
+        recursive_eltype(init_params)
+    end
+    T = float(parameter_type)
+    point = map(lb, ub, fixed_point) do a, b, x0
+        lo, hi = T(a), T(b)
+        isfinite(lo) && isfinite(hi) ? clamp(lo / 2 + hi / 2, lo, hi) : clamp(T(x0), lo, hi)
+    end
+    x = reshape(collect(point), :, 1)
     dims = map(c -> _output_length(c, x), chain isa AbstractVector ? chain : [chain])
     n = get_network_dim(structure)
     expected = chain isa AbstractVector ? fill(1, n) : [n]
@@ -647,8 +657,9 @@ end
 
 function _output_length(chain, x)
     rng = StableRNG(0)
-    ps, st = LuxCore.initialparameters(rng, chain), LuxCore.initialstates(rng, chain)
-    return length(first(chain(x, ps, st)))
+    ps = _with_precision(eltype(x), LuxCore.initialparameters(rng, chain))
+    st = LuxCore.initialstates(rng, chain)
+    return size(first(chain(x, ps, st)), 1)
 end
 
 function get_init_params(chain, rng)

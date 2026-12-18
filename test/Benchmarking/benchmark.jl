@@ -621,6 +621,43 @@ end
     @test run(saved) == run(ps)
 end
 
+@testset "Reversed outer network keys" for pack in (identity, ComponentArray)
+    chain = [Dense(1 => 1, tanh), Dense(1 => 1)]
+    first_params = (; weight = [2.0;;], bias = [5.0])
+    second_params = (; weight = [3.0;;], bias = [7.0])
+    out = decay_benchmark(
+        chain, GridTraining(0.5), CallbackFreeTestOptimizer(); dim_output = 2,
+        init_params = pack((; φ2 = second_params, φ1 = first_params))
+    )
+    @test out.θ.φ1 == [2.0, 5.0]
+    @test out.θ.φ2 == [3.0, 7.0]
+    @test only(out.V([3.0])) ≈ tanh(11.0)^2 + 16.0^2
+end
+
+@testset "Network dimension probe on a positive domain" begin
+    chain = Chain(WrappedFunction(x -> sqrt.(x .- 0.5)), Dense(1 => 1, tanh))
+    out = benchmark(
+        (x, p, t) -> 1.5 .- x, [1.0], [2.0], decay_spec(NoAdditionalStructure()),
+        chain, GridTraining(0.25), CallbackFreeTestOptimizer();
+        fixed_point = [1.5], n = 4, simulation_time = 1.0, ensemble_alg = EnsembleSerial()
+    )
+    @test size(out.data, 1) == 4
+end
+
+@testset "Network dimension probe with Float32 parameters" begin
+    function features(x)
+        eltype(x) === Float64 && error("Float64 input is unsupported")
+        return x
+    end
+    chain = Chain(WrappedFunction(features), Dense(1 => 1, tanh))
+    init_params = f32(Lux.initialparameters(StableRNG(0), chain))
+    out = decay_benchmark(
+        chain, GridTraining(0.5), CallbackFreeTestOptimizer(); init_params
+    )
+    @test size(out.data, 1) == 4
+    @test eltype(out.θ.φ1) == Float32
+end
+
 @testset "Network output dimensions" begin
     @test_throws DimensionMismatch decay_benchmark(
         Dense(1 => 2), GridTraining(0.5), CallbackFreeTestOptimizer()

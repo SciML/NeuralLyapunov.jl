@@ -101,7 +101,7 @@ _network_keys(n) = ntuple(i -> Symbol(:φ, i), n)
 
 function _network_init_params(chain::AbstractVector, init_params)
     ks = _network_keys(length(chain))
-    propertynames(init_params) == ks || return init_params
+    issetequal(propertynames(init_params), ks) || return init_params
     return [getproperty(init_params, k) for k in ks]
 end
 
