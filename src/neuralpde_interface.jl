@@ -101,11 +101,8 @@ _network_keys(n) = ntuple(i -> Symbol(:φ, i), n)
 
 function _network_init_params(chain::AbstractVector, init_params)
     ks = _network_keys(length(chain))
-    if propertynames(init_params) == ks
-        init_params = [getproperty(init_params, k) for k in ks]
-    end
-    init_params isa AbstractVector || return init_params
-    return map(_lux_order, chain, init_params)
+    propertynames(init_params) == ks || return init_params
+    return [getproperty(init_params, k) for k in ks]
 end
 
 function _network_init_params(chain, init_params)
@@ -123,25 +120,5 @@ function _network_init_params(chain, init_params)
         )
         return first(init_params)
     end
-    return _lux_order(chain, init_params)
+    return init_params
 end
-
-# NeuralPDE flattens structured parameters in their own field order but rebuilds them in the
-# order of `LuxCore.initialparameters`, so the fields must come in that order.
-function _lux_order(chain, init_params::NamedTuple)
-    return _lux_order(LuxCore.initialparameters(StableRNG(0), chain), init_params, ())
-end
-_lux_order(chain, init_params) = init_params
-
-function _lux_order(template::NamedTuple, ps::NamedTuple, path)
-    issetequal(keys(template), keys(ps)) || throw(
-        ArgumentError(
-            "`init_params$(join(map(k -> ".$k", path)))` has the fields $(keys(ps)), but the \
-            network has $(keys(template))."
-        )
-    )
-    return NamedTuple{keys(template)}(
-        map(k -> _lux_order(template[k], ps[k], (path..., k)), keys(template))
-    )
-end
-_lux_order(template, ps, path) = ps
