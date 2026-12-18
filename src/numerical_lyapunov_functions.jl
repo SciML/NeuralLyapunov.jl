@@ -55,6 +55,7 @@ function get_numerical_lyapunov_function(
         u_dim = get_control_dim(structure)
         φ_dim = get_network_dim(structure) - u_dim
         network_func = phi_to_net(phi, θ; idx = 1:φ_dim)
+        control_network = phi_to_net(phi, θ; idx = (φ_dim + 1):(φ_dim + u_dim))
     else
         φ_dim = get_network_dim(structure)
         network_func = phi_to_net(phi, θ)
@@ -84,7 +85,8 @@ function get_numerical_lyapunov_function(
                 dynamics,
                 copy(p),
                 copy(fixed_point),
-                get_control_structure(structure)
+                get_control_structure(structure),
+                control_network
             )
         else
             get_V̇_from_structure(
@@ -99,7 +101,6 @@ function get_numerical_lyapunov_function(
         return V, V̇
     else
         V̇ = if nc
-            control_network = phi_to_net(phi, θ; idx = (φ_dim + 1):(φ_dim + u_dim))
             get_V̇_from_deriv(
                 V,
                 dynamics,
@@ -134,10 +135,10 @@ function get_V̇_from_structure(V̇_structure, net, J_net, f, params, x0)
     return V̇
 end
 
-function get_V̇_from_structure(V̇_structure, net, J_net, f, params, x0, u)
+function get_V̇_from_structure(V̇_structure, net, J_net, f, params, x0, u, u_net)
     # Numerical time derivative of Lyapunov function
     function V̇(x::AbstractVector{T}) where {T <: Real}
-        dstate_dt = f(x, u(net, x, x0), params, zero(T))
+        dstate_dt = f(x, u(u_net, x, x0), params, zero(T))
         return V̇_structure(net, J_net, x, dstate_dt, x0)
     end
     function V̇(x::AbstractMatrix)
