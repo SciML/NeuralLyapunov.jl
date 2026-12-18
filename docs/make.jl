@@ -33,6 +33,7 @@ MANUAL_PAGES = [
     "man/policy_search.md",
     "man/benchmarking.md",
     "man/local_lyapunov.md",
+    "man/migration.md",
 ]
 DEMONSTRATION_PAGES = [
     "demos/damped_SHO.md",

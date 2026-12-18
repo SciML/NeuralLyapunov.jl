@@ -16,19 +16,18 @@ optimization to run.
 To train with multiple solvers, users should supply a vector of optimizers in `opt`. The
 first optimizer will be used, then the problem will be remade with the result of the first
 optimization as the initial guess. Then, the second optimizer will be used, and so on.
-Supplying a vector of `Pair`s in `optimization_args` will use the same arguments for each
-optimization pass, and supplying a vector of such vectors will use potentially different
-arguments for each optimization pass.
+Supplying one set of arguments in `optimization_args` (a vector of `Pair`s or a `NamedTuple`)
+will use the same arguments for each optimization pass, and supplying a vector of such sets
+will use potentially different arguments for each optimization pass; it must have one set for
+each optimizer.
 
-To train using GPU, users must provide an `init_params` stored on the GPU. Even in that
-case, the returned parameters `θ` will be moved to the CPU, which does not interfere at
-all with use of
-[`EnsembleGPUArray`](https://docs.sciml.ai/DiffEqGPU/stable/manual/ensemblegpuarray/) for
-the evaluation simulations.
+To train on a GPU, supply an `init_params` stored on the GPU. The returned parameters `θ` are
+on the CPU either way. Where the evaluation simulations run is chosen separately, with
+`ensemble_alg` (e.g.,
+[`EnsembleGPUArray`](https://docs.sciml.ai/DiffEqGPU/stable/manual/ensemblegpuarray/)).
 
-When `init_params` or `init_states` are not provided, they are generated using
-`Lux.initialparameters` or `Lux.initialstates`, respectively. In that case, the type of any
-floating point parameters is inferred from `simulation_time`, the system parameters, and the
+When `init_params` is not provided, it is generated using `Lux.initialparameters`. In that
+case, the type of any floating point parameters is inferred from `simulation_time`, the system parameters, and the
 bounds, in that order. If any of those are not floats (e.g., integers), the next is
 considered. If none are floats, `Float64` is used. This inference is important, since
 simulation fails when the output type of the dynamics differs from the type of the state
@@ -50,13 +49,16 @@ the user or generated automatically).
     when `dynamics isa System`, then use `bounds`.
   - `spec`: a [`NeuralLyapunovSpecification`](@ref) defining the Lyapunov function
     structure, as well as the minimization and decrease conditions.
-  - `chain`: a vector of Lux/Flux chains with a d-dimensional input and a 1-dimensional
-    output corresponding to each of the dependent variables, where d is the length of
-    `bounds` or `lb` and `ub`. Note that this specification respects the order of the
-    dependent variables as specified in the PDESystem. Flux chains will be converted to Lux
-    internally by NeuralPDE using `NeuralPDE.adapt(FromFluxAdaptor(false, false), chain)`.
+  - `chain`: a vector of Lux chains with a d-dimensional input and a 1-dimensional output
+    corresponding to each of the dependent variables, where d is the length of `bounds` or
+    `lb` and `ub`, or a single Lux chain with one output per dependent variable. Note that
+    this specification respects the order of the dependent variables as specified in the
+    PDESystem. Chains must not have layer state. Convert Flux chains with
+    `Lux.FromFluxAdaptor` first.
   - `strategy`: determines which training strategy will be used. See the NeuralPDE Training
-    Strategy documentation for more details.
+    Strategy documentation for more details. `QuadratureTraining` needs a fixed-node rule,
+    e.g., `QuadratureTraining(; quadrature_alg = GaussLegendre(n = 30))` with `GaussLegendre`
+    from Integrals.jl.
   - `opt`: optimizer to use in training the neural Lyapunov function.
 
 # Keyword Arguments
@@ -76,18 +78,22 @@ the user or generated automatically).
   - `state_syms`: an array of the `Symbol` representing each state; not used when `dynamics
     isa System` (in that case, the symbols from `dynamics` are used); if `dynamics` is an
     `ODEFunction` or an `ODEInputFunction`, the symbols stored there are used, unless
-    overridden here; if not provided here and cannot be inferred, `[:state1, :state2, ...]`
-    will be used.
+    overridden here; if not provided here and cannot be inferred, `[:x1, :x2, ...]` will be
+    used.
   - `parameter_syms`: an array of the `Symbol` representing each parameter; not used when
     `dynamics isa System` (in that case, the symbols from `dynamics` are used); if
     `dynamics` is an `ODEFunction` or an `ODEInputFunction`, the symbols stored there are
     used, unless overridden here; if not provided here and cannot be inferred,
-    `[:param1, :param2, ...]` will be used.
+    `[:p1, :p2, ...]` will be used.
   - `optimization_args`: arguments to be passed into the optimization solver, as a vector of
-    `Pair`s. For more information, see the
+    `Pair`s or a `NamedTuple`. For more information, see the
     [Optimization.jl docs](https://docs.sciml.ai/Optimization/stable/API/solve/).
   - `log_frequency`: frequency (in iterations) at which to log the training loss; defaults
-    to `50`.
+    to `50`. For optimizers with `SciMLBase.allowscallback(opt) == true`, the loss is
+    recorded by an Optimization.jl callback, which then calls any `callback` supplied in
+    `optimization_args` and draws new collocation points with `NeuralPDE.resample!` (a no-op
+    for training strategies that do not resample). Other optimizers train on one fixed set
+    of collocation points.
   - `simulation_time`: simulation end time for checking if trajectory from a point reaches
     equilibrium
   - `ode_solver`: differential equation solver used in simulating the system for evaluation.
@@ -104,13 +110,15 @@ the user or generated automatically).
     endpoint is approximately the fixed point and `false` otherwise; defaults to
     `(x) -> ≈(x, fixed_point; atol=atol)`.
   - `atol`: absolute tolerance used in the default value for `endpoint_check`.
-  - `init_params`: initial parameters for the neural network; defaults to `nothing`, in
-    which case the initial parameters are generated using `Lux.initialparameters` and `rng`.
-  - `init_states`: initial states for the neural network; defaults to `nothing`, in which
-    case the initial states are generated using `Lux.initialstates` and `rng`. `init_states`
-    should be stored on the same device as `init_params`.
-  - `rng`: random number generator used to generate initial parameters and states, as well
-    as in the default sampling algorithm; defaults to a `StableRNG` with seed `0`.
+  - `init_params`: initial parameters for the neural network; training runs on the device
+    they are stored on. The `θ` returned by an earlier `benchmark` of the same `chain` can be
+    used to continue training. Defaults to `nothing`, in which case the initial parameters are
+    generated on the CPU using `Lux.initialparameters` and `rng`.
+  - `adtype`: automatic differentiation backend for the training loss, passed to
+    `NeuralPDE.discretize`; defaults to `nothing`, which uses `AutoZygote()` when training
+    on an accelerator and NeuralPDE's default on the CPU.
+  - `rng`: random number generator used to generate initial parameters, as well as in the
+    default sampling algorithm; defaults to a `StableRNG` with seed `0`.
 
 # Output Fields
   - `confusion_matrix`: confusion matrix of the neural Lyapunov classifier.
@@ -129,16 +137,23 @@ the user or generated automatically).
       "TN" (true negative), "FP" (false positive), or "FN" (false negative).
   - `training_time`: time taken to train the neural Lyapunov function (in seconds).
   - `evaluation_time`: time taken to run the evaluation simulations (in seconds).
-  - `θ`: the parameters of the neural Lyapunov function.
-  - `phi`: the neural network, represented as `phi(x, θ)` if the neural network has a single
-    output, or a `Vector` of the same with one entry per neural network output (to be used
-    with [`get_numerical_lyapunov_function`](@ref)).
+  - `θ`: the parameters of the neural Lyapunov function, as returned by
+    [`get_network_and_parameters`](@ref).
+  - `phi`: the neural network, as a `Vector` with one entry per neural network output (to
+    be used with [`get_numerical_lyapunov_function`](@ref)), as returned by
+    [`get_network_and_parameters`](@ref).
   - `V`: the neural Lyapunov function.
   - `V̇`: the Lyapunov decrease function.
   - `training_losses`: a `DataFrame` containing the training losses logged during training,
     with columns:
-    - "Iteration": iteration number at which the loss was logged.
+    - "Iteration": training iteration at which the loss was logged: the iteration
+      reported by the optimizer (`state.iter` in the Optimization.jl callback), or the
+      number of earlier callbacks for optimizers that do not report one, counted
+      continuously across optimization passes when `opt` is a vector.
     - "Loss": the full weighted training loss at that iteration.
+    Optimization passes whose optimizer does not support callbacks
+    (`!SciMLBase.allowscallback(opt)`) do not invoke the logging callback and contribute no
+    progress rows (so `training_losses` is empty when no pass supports callbacks).
 """
 function benchmark(
         dynamics::System,
@@ -157,7 +172,7 @@ function benchmark(
         endpoint_check = nothing,
         classifier = (V, V̇, x) -> V̇ < zero(V̇),
         init_params = nothing,
-        init_states = nothing,
+        adtype = nothing,
         rng = StableRNG(0),
         sample_alg = LatinHypercubeSample(rng),
         ensemble_alg = EnsembleDistributed(),
@@ -209,12 +224,6 @@ function benchmark(
         init_params
     end
 
-    init_states = if init_states === nothing
-        get_init_states(chain, rng) |> type_changer
-    else
-        init_states
-    end
-
     fixed_point = if fixed_point === nothing
         zeros(default_float_type, length(bounds))
     else
@@ -226,8 +235,6 @@ function benchmark(
     else
         endpoint_check
     end
-
-    logger = NeuralLyapunovBenchmarkLogger{default_float_type}()
 
     @named pde_system = NeuralLyapunovPDESystem(
         dynamics,
@@ -258,10 +265,9 @@ function benchmark(
         ode_solver_args,
         endpoint_check,
         init_params,
-        init_states,
+        adtype,
         ensemble_alg,
-        log_frequency,
-        logger
+        log_frequency
     )
 end
 
@@ -286,7 +292,7 @@ function benchmark(
         atol = 1.0e-6,
         endpoint_check = nothing,
         init_params = nothing,
-        init_states = nothing,
+        adtype = nothing,
         rng = StableRNG(0),
         sample_alg = LatinHypercubeSample(rng),
         ensemble_alg = EnsembleDistributed(),
@@ -320,12 +326,6 @@ function benchmark(
         init_params
     end
 
-    init_states = if init_states === nothing
-        get_init_states(chain, rng) |> type_changer
-    else
-        init_states
-    end
-
     fixed_point = if fixed_point === nothing
         zeros(default_float_type, length(lb))
     else
@@ -337,8 +337,6 @@ function benchmark(
     else
         endpoint_check
     end
-
-    logger = NeuralLyapunovBenchmarkLogger{default_float_type}()
 
     @named pde_system = NeuralLyapunovPDESystem(
         dynamics,
@@ -373,10 +371,9 @@ function benchmark(
         ode_solver_args,
         endpoint_check,
         init_params,
-        init_states,
+        adtype,
         ensemble_alg,
-        log_frequency,
-        logger
+        log_frequency
     )
 end
 
@@ -400,30 +397,56 @@ function _benchmark(
         ode_solver_args,
         endpoint_check,
         init_params,
-        init_states,
+        adtype,
         ensemble_alg,
-        log_frequency,
-        logger
+        log_frequency
     )
-    log_options = LogOptions(; log_frequency)
-
     # Construct OptimizationProblem
-    discretization = PhysicsInformedNN(
-        chain, strategy; init_params, init_states, logger, log_options
-    )
-    opt_prob = discretize(pde_system, discretization)
+    device = get_device(init_params)
+    on_accelerator = _is_accelerator(device)
+    if adtype === nothing && on_accelerator
+        adtype = DifferentiationInterface.AutoZygote()
+    end
+    separate_networks = chain isa AbstractVector
+    noutputs = get_network_dim(spec.structure)
+    if separate_networks
+        length(chain) == noutputs || throw(
+            DimensionMismatch("The structure needs $noutputs networks, but `chain` has $(length(chain)).")
+        )
+        any(iszero ∘ LuxCore.parameterlength, chain) && throw(
+            ArgumentError(
+                "Every network in `chain` needs parameters. Combine a network without \
+                parameters with a trained one, e.g., with `Lux.Parallel(vcat, ...)`."
+            )
+        )
+    end
+    init_params = _network_init_params(chain, cpud(init_params))
+    if strategy isa QuasiRandomTraining && !strategy.resampling && strategy.minibatch > 1
+        @warn "NeuralPDE ignores `minibatch` for PDEs, so training uses one fixed set of \
+        collocation points. Use `resampling = true` to draw new points at every iteration."
+    end
+    discretization = PhysicsInformedNN(chain, strategy; init_params)
+    opt_prob = discretize(pde_system, discretization; adtype)
+    opt_prob.u0 === nothing && throw(ArgumentError("`chain` has no parameters to train."))
+    _check_output_dims(opt_prob, separate_networks, noutputs, lb, ub, fixed_point)
+    opt_prob = match_parameter_precision(opt_prob, pde_system.ps)
+    # Evaluation uses the system parameters of training, whatever the optimizer returns
+    p = _with_precision(eltype(opt_prob.u0), p)
+    if on_accelerator
+        opt_prob = move_to_device(opt_prob, device)
+    end
 
     # Solve OptimizationProblem
-    training = @timed benchmark_solve(opt_prob, opt, optimization_args)
+    logger = NeuralLyapunovBenchmarkLogger{eltype(opt_prob.u0)}()
+    log_loss = LossLoggingCallback(logger, log_frequency)
+    training = @timed benchmark_solve(opt_prob, opt, optimization_args, log_loss)
     training_time = training.time
 
     # Get parameters from optimization result
-    phi = PhysicsInformedNN(
-        chain, strategy; init_params = init_params |> cpud,
-        init_states = init_states |> cpud
-    ).phi
-    θ = (phi isa AbstractArray ? training.value.depvar : training.value) |> cpud
-
+    phi, θ = get_network_and_parameters(opt_prob, training.value)
+    θ = θ |> cpud
+    T = eltype(first(θ))
+    # Evaluate and simulate the system that was trained on
     V, V̇ = get_numerical_lyapunov_function(
         phi,
         θ,
@@ -435,12 +458,14 @@ function _benchmark(
 
     if neural_controller(spec.structure)
         f = let _f = f, u = get_policy(phi, θ, spec.structure; fixed_point)
-            ODEFunction((x, _p, t) -> _f(x, u(x), _p, t))
+            # The solver needs a derivative with the precision of the state; rounding `u`
+            # instead could change the dynamics
+            ODEFunction((x, _p, t) -> eltype(x).(_f(x, u(x), _p, t)))
         end
     end
 
     # Sample Lyapunov function and decrease function
-    states = sample(n, eltype(θ).(lb), eltype(θ).(ub), sample_alg)
+    states = sample(n, T.(lb), T.(ub), sample_alg)
     V_samples = vec(V(states))
     V̇_samples = vec(V̇(states))
 
@@ -450,7 +475,7 @@ function _benchmark(
         V̇_samples,
         f;
         classifier,
-        simulation_time = eltype(θ)(simulation_time),
+        simulation_time = T(simulation_time),
         p,
         ode_solver,
         ode_solver_args,
@@ -517,42 +542,53 @@ function _benchmark(
     )
 end
 
-function benchmark_solve(prob, opt, optimization_args)
-    # Solve OptimizationProblem
-    res = solve(prob, opt; optimization_args...)
+function _pass_optimization_args(prob, opt, optimization_args, log_loss)
+    md = pinn_metadata(prob)
+    if SciMLBase.allowscallback(opt)
+        # Some solvers leave the parameters out of the callback state, or pass only `u`
+        redraw!(state) = resample!(something(_state_property(state, :p), prob.p), md)
+        return with_training_callback(optimization_args, log_loss, redraw!)
+    end
+    if resamples(md.disc.strategy)
+        @warn "$(nameof(typeof(opt))) does not support callbacks, so it trains on one fixed \
+        set of collocation points instead of resampling them at every iteration."
+    end
+    return optimization_args
+end
 
-    # Return optimization result
-    return res.u
+function benchmark_solve(prob, opt, optimization_args, log_loss)
+    start_pass!(log_loss)
+    args = _pass_optimization_args(prob, opt, optimization_args, log_loss)
+    # A wrapped solution evaluates the networks on a grid exponential in the state dimension
+    return solve(prob, opt; wrap = Val(false), args...)
+end
+
+function _benchmark_solve_sequence(prob, opt, args_iter, log_loss)
+    res = Ref{Any}()
+    for (_opt, args) in zip(opt, args_iter)
+        _res = benchmark_solve(prob, _opt, args, log_loss)
+        prob = remake(prob, u0 = _trained_parameters(_res))
+        res[] = _res
+    end
+
+    return res[]
 end
 
 function benchmark_solve(
-        prob,
-        opt::AbstractVector,
-        optimization_args::AbstractVector{<:AbstractVector}
+        prob, opt::AbstractVector, optimization_args, log_loss
     )
-    # Solve OptimizationProblem
-    res = Ref{Any}()
-    for (_opt, args) in zip(opt, optimization_args)
-        _res = solve(prob, _opt; args...)
-        prob = remake(prob, u0 = _res.u)
-        res[] = _res
-    end
-
-    # Return optimization result
-    return res[].u
-end
-
-function benchmark_solve(prob, opt::AbstractVector, optimization_args)
-    # Solve OptimizationProblem
-    res = Ref{Any}()
-    for _opt in opt
-        _res = solve(prob, _opt; optimization_args...)
-        prob = remake(prob, u0 = _res.u)
-        res[] = _res
-    end
-
-    # Return optimization result
-    return res[].u
+    per_pass = optimization_args isa AbstractVector && !isempty(optimization_args) &&
+        !any(arg -> arg isa Pair, optimization_args)
+    per_pass || return _benchmark_solve_sequence(
+        prob, opt, Iterators.repeated(optimization_args), log_loss
+    )
+    length(optimization_args) == length(opt) || throw(
+        ArgumentError(
+            "Got $(length(optimization_args)) sets of `optimization_args` for \
+            $(length(opt)) optimizers."
+        )
+    )
+    return _benchmark_solve_sequence(prob, opt, optimization_args, log_loss)
 end
 
 function simulate_ensemble(
@@ -599,6 +635,32 @@ function simulate_ensemble(
     return (; endpoints, actual, predicted, evaluation_time)
 end
 
+# Use the discretized network to probe with the same weights and precision as training.
+function _check_output_dims(prob, separate_networks, noutputs, lb, ub, fixed_point)
+    T = eltype(prob.u0)
+    point = map(lb, ub, fixed_point) do a, b, x0
+        lo, hi = T(a), T(b)
+        isfinite(lo) && isfinite(hi) ? clamp(lo / 2 + hi / 2, lo, hi) : clamp(T(x0), lo, hi)
+    end
+    x = reshape(collect(point), :, 1)
+    networks = pinn_metadata(prob).networks
+    # A shared network appears once per output, but its callable returns all outputs.
+    state = ProblemState(; u = prob.u0, p = prob.p)
+    dims = map(separate_networks ? networks : (first(networks),)) do net
+        model = getp(prob, net.NN)(prob)
+        weights = getsym(prob, net.θ)(state)
+        return size(model(x, weights), 1)
+    end
+    expected = separate_networks ? fill(1, noutputs) : (noutputs,)
+    dims == expected || throw(
+        DimensionMismatch(
+            "The structure needs $noutputs network outputs, as $(expected) per network, but `chain` \
+            gives $(dims)."
+        )
+    )
+    return nothing
+end
+
 function get_init_params(chain, rng)
     return if chain isa AbstractArray
         map(chain) do c
@@ -606,15 +668,5 @@ function get_init_params(chain, rng)
         end
     else
         LuxCore.initialparameters(rng, chain)
-    end
-end
-
-function get_init_states(chain, rng)
-    return if chain isa AbstractArray
-        map(chain) do c
-            LuxCore.initialstates(rng, c)
-        end
-    else
-        LuxCore.initialstates(rng, chain)
     end
 end

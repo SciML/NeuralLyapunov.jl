@@ -41,11 +41,10 @@ chain = [Chain(
          ) for _ in 1:dim_output]
 ps, st = Lux.setup(rng, chain)
 ps = ps |> ComponentArray |> f64
-st = st |> f64
 
 # Define training strategy
 strategy = GridTraining(0.1)
-discretization = PhysicsInformedNN(chain, strategy; init_params = ps, init_states = st)
+discretization = PhysicsInformedNN(chain, strategy; init_params = ps)
 
 # Define neural Lyapunov structure
 structure = PositiveSemiDefiniteStructure(dim_output)
@@ -70,8 +69,7 @@ prob = discretize(pde_system, discretization)
 res = Optimization.solve(prob, OptimizationOptimisers.Adam(); maxiters = 300)
 
 ###################### Get numerical numerical functions ######################
-net = discretization.phi
-θ = res.u.depvar
+net, θ = get_network_and_parameters(prob, res)
 
 V, V̇ = get_numerical_lyapunov_function(net, θ, structure, f, fixed_point)
 
@@ -94,7 +92,7 @@ using Random
 Random.seed!(200)
 ```
 
-In this example, we set up the dynamics as a Julia function and don't bother specifying the symbols for the variables (so ``x`` will be called the default `state1` in the PDESystem).
+In this example, we set up the dynamics as a Julia function and don't bother specifying the symbols for the variables (so ``x`` will be called the default `x1` in the PDESystem).
 
 ```@example RoA
 f(x, p, t) = -x .+ x .^ 3
@@ -125,7 +123,6 @@ chain = [Chain(
          ) for _ in 1:dim_output]
 ps, st = Lux.setup(rng, chain)
 ps = ps |> ComponentArray |> f64
-st = st |> f64
 nothing # hide
 ```
 
@@ -134,7 +131,7 @@ using NeuralPDE
 
 # Define training strategy
 strategy = GridTraining(0.1)
-discretization = PhysicsInformedNN(chain, strategy; init_params = ps, init_states = st)
+discretization = PhysicsInformedNN(chain, strategy; init_params = ps)
 nothing # hide
 ```
 
@@ -187,8 +184,7 @@ import Optimization, OptimizationOptimisers
 
 res = Optimization.solve(prob, OptimizationOptimisers.Adam(); maxiters = 300)
 
-net = discretization.phi
-θ = res.u.depvar
+net, θ = get_network_and_parameters(prob, res)
 ```
 
 We can use the result of the optimization problem to build the Lyapunov candidate as a Julia function, then sample on a finer grid than we trained on to find the estimated region of attraction.

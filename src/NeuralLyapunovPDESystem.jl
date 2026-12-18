@@ -34,10 +34,6 @@ Construct a `ModelingToolkit.PDESystem` representing the specified neural Lyapun
     `dynamics` is an `ODEFunction` or an `ODEInputFunction`, the symbols stored there are
     used, unless overridden here; if not provided here and cannot be inferred,
     `[:p1, :p2, ...]` will be used.
-  - `policy_search::Bool`: whether or not to include a loss term enforcing `fixed_point` to
-    actually be a fixed point; defaults to `false`; when `dynamics isa System`, the value
-    is inferred by the presence of unbound inputs and when `dynamics` is an `ODEFunction` or
-    an `ODEInputFunction`, the value is inferred by the type of `dynamics`.
   - `name`: the name of the constructed `PDESystem`.
 """
 function NeuralLyapunovPDESystem(
@@ -221,13 +217,17 @@ function NeuralLyapunovPDESystem(
     state = [only(@parameters $s) for s in state_syms]
 
     ###################### Remove derivatives in domains ######################
-    domains = map(d -> operation(diff2term(d.variables)) ∈ d.domain, bounds)
-    domain_vars = map(d -> d.variables, domains)
+    domain_vars = map(d -> operation(diff2term(d.variables)), bounds)
     if Set(_state) != Set(domain_vars)
         error(
             "Domain variables from `domains` do not match those extracted from " *
                 "`dynamics`. Got $_state from `dynamics` and $domain_vars from `domains`."
         )
+    end
+    # The domains must be over the independent variables of the PDESystem (`state`), not
+    # the operations of the unknowns of `dynamics`, which print identically
+    domains = map(domain_vars, bounds) do var, d
+        state[findfirst(isequal(var), _state)] ∈ d.domain
     end
 
     ########################### Construct PDESystem ###########################
