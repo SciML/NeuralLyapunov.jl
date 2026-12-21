@@ -36,8 +36,9 @@ be careful about scalar indexing).
     when `use_V̇_structure` is `false`.
   - `jac`: a function for calculating Jacobians; defaults to (and expects same arguments as)
     `DifferentiationInterface.jacobian` with an `AutoForwardDiff` backend; only used when
-    `use_V̇_structure` is `true`. When `θ` is on an accelerator, the default backend uses a
-    chunk size of 1 to limit the size of dual numbers in nested differentiation.
+    `use_V̇_structure` is `true` and `J_net` is omitted. When any participating network's
+    parameters are on an accelerator, the default backend uses a chunk size of 1 to limit
+    the size of dual numbers in nested differentiation.
   - `J_net`: the Jacobian of the neural network, specified as a function
     `J_net(phi, θ, state)`; if `isnothing(J_net)` (as is the default), `J_net` will be
     calculated using `jac`; only used when `use_V̇_structure` is `true`.
@@ -51,7 +52,7 @@ function get_numerical_lyapunov_function(
         p = SciMLBase.NullParameters(),
         use_V̇_structure::Bool = false,
         deriv = _forward_derivative,
-        jac = _default_jacobian(θ),
+        jac = DefaultJacobian(),
         J_net = nothing
     ) where {nc}
     # network_func is the numerical form of neural network output
@@ -71,7 +72,12 @@ function get_numerical_lyapunov_function(
     if use_V̇_structure
         # Make Jacobian of network_func
         network_jacobian = if isnothing(J_net)
-            let net = network_func, J = jac
+            jacobian = if jac isa DefaultJacobian
+                _default_jacobian(phi, θ, nc ? (1:φ_dim) : nothing)
+            else
+                jac
+            end
+            let net = network_func, J = jacobian
                 (x) -> J(net, x)
             end
         else

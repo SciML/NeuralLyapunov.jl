@@ -60,9 +60,18 @@ function _to_device(device, x::AbstractArray)
 end
 ChainRulesCore.@non_differentiable _to_device(::Any, ::AbstractArray)
 
+struct DefaultJacobian end
+
 # Wide nested duals overflow the GPU shared-memory tiles of GPUArrays' matrix multiply.
-function _default_jacobian(θ)
+function _default_jacobian(phi, θ, outputs)
     return _is_accelerator(get_device(θ)) ? _single_partial_jacobian : _forward_jacobian
+end
+
+function _default_jacobian(phi::AbstractVector, θ, outputs)
+    on_accelerator = any(something(outputs, eachindex(phi))) do i
+        return _is_accelerator(get_device(θ[Symbol(:φ, i)]))
+    end
+    return on_accelerator ? _single_partial_jacobian : _forward_jacobian
 end
 
 include("conditions_specification.jl")

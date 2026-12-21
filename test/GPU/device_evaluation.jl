@@ -24,7 +24,31 @@ function device_network(f, structure, chain, weights, device)
     return phi, map(device, params)
 end
 
+function test_mixed_device_evaluation(device, on_device)
+    return @testset "Mixed host and device weights" begin
+        dynamics(x, p, t) = -x
+        structure = NonnegativeStructure(2)
+        chains = [Dense(2 => 1; use_bias = false) for _ in 1:2]
+        weights = [(; weight = [2.0 0.0]), (; weight = [3.0 0.0])]
+        phi, device_params = device_network(dynamics, structure, chains, weights, device)
+        params = (; device_params.φ1, φ2 = Array(device_params.φ2))
+        @test on_device(params.φ1)
+        @test params.φ2 isa Array
+
+        J_net = (phi, θ, x) -> [2.0 0.0; 3.0 0.0]
+        states = [1.0 2.0; 0.0 0.5]
+        for kwargs in ((;), (; use_V̇_structure = true), (; use_V̇_structure = true, J_net))
+            V, V̇ = get_numerical_lyapunov_function(
+                phi, params, structure, dynamics, zeros(2); kwargs...
+            )
+            @test vec(V(states)) ≈ 13 .* abs2.(states[1, :])
+            @test vec(V̇(states)) ≈ -26 .* abs2.(states[1, :])
+        end
+    end
+end
+
 function test_device_evaluation(device, on_device)
+    test_mixed_device_evaluation(device, on_device)
     fixed_point = zeros(2)
     states = [-1.0 0.0 0.5 1.0; 0.25 0.0 -0.5 1.0]
 
@@ -69,6 +93,7 @@ function test_device_evaluation(device, on_device)
             @test gradient(V̇, fixed_point) == zeros(2)
             @test hessian(V̇, fixed_point) ≈ [0.0 0.0; 0.0 -4.0]
         end
+
     end
 
     return @testset "Inverted pendulum policy with device parameters" begin
@@ -141,7 +166,9 @@ function test_float64_training(device, on_device)
         @test host.f(host.u0, host.p) > 0
         @test prob.f(prob.u0, prob.p) ≈ host.f(host.u0, host.p) rtol = 1.0e-10
 
-        res = solve(prob, Adam(0.01); maxiters = 2, wrap = Val(false))
+        # Inspect the final training step. Best-loss selection can return the initial
+        # weights when iterations evaluate different collocation batches.
+        res = solve(prob, Adam(0.01); maxiters = 2, save_best = false, wrap = Val(false))
         phi, params = get_network_and_parameters(prob, res)
         @test eltype(params.φ1) == Float64
         @test Array(params.φ1) != host.u0
