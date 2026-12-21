@@ -11,6 +11,7 @@ that provide additional formulations.
 """
 module NeuralLyapunov
 
+import ChainRulesCore
 import DifferentiationInterface
 import ForwardDiff
 using LinearAlgebra: I, dot, ⋅, checksquare
@@ -23,15 +24,15 @@ import SciMLBase
 using SciMLBase: ODEFunction, ODEInputFunction, ODEProblem, solve, EnsembleProblem,
     EnsembleDistributed, remake
 import Base.show
-using SymbolicIndexingInterface: SymbolCache, variable_symbols
-using NeuralPDE: PhysicsInformedNN, discretize, LogOptions
+using SymbolicIndexingInterface: SymbolCache, variable_symbols, getp, getsym, ProblemState
+using NeuralPDE: PhysicsInformedNN, QuasiRandomTraining, discretize, pinn_metadata, resamples
 import NeuralPDE
 using OrdinaryDiffEqTsit5: AutoTsit5
 using OrdinaryDiffEqRosenbrock: Rosenbrock23
 import LuxCore
+using LuxCore: AbstractLuxWrapperLayer
 using Lux: Chain, Parallel, NoOpLayer, WrappedFunction, f16, f32, f64
-using MLDataDevices: cpu_device
-using Boltz.Layers: ShiftTo
+using MLDataDevices: CPUDevice, cpu_device, get_device
 using StableRNGs: StableRNG
 using QuasiMonteCarlo: sample, LatinHypercubeSample
 using DataFrames: DataFrame
@@ -45,6 +46,34 @@ _forward_derivative(f, x) = DifferentiationInterface.derivative(f, _ad_backend, 
 _forward_gradient(f, x) = DifferentiationInterface.gradient(f, _ad_backend, x)
 _forward_jacobian(f, x) = DifferentiationInterface.jacobian(f, _ad_backend, x)
 
+const _single_partial_backend = DifferentiationInterface.AutoForwardDiff(; chunksize = 1)
+function _single_partial_jacobian(f, x)
+    return DifferentiationInterface.jacobian(f, _single_partial_backend, x)
+end
+
+_is_accelerator(device) = !(device === nothing || device isa CPUDevice)
+
+# `device(x)` with the element type of `x`, which device adaptors reduce to `Float32` by default.
+function _to_device(device, x::AbstractArray)
+    y = device(x)
+    return eltype(y) === eltype(x) ? y : copyto!(similar(y, eltype(x)), x)
+end
+ChainRulesCore.@non_differentiable _to_device(::Any, ::AbstractArray)
+
+struct DefaultJacobian end
+
+# Wide nested duals overflow the GPU shared-memory tiles of GPUArrays' matrix multiply.
+function _default_jacobian(phi, θ, outputs)
+    return _is_accelerator(get_device(θ)) ? _single_partial_jacobian : _forward_jacobian
+end
+
+function _default_jacobian(phi::AbstractVector, θ, outputs)
+    on_accelerator = any(something(outputs, eachindex(phi))) do i
+        return _is_accelerator(get_device(θ[Symbol(:φ, i)]))
+    end
+    return on_accelerator ? _single_partial_jacobian : _forward_jacobian
+end
+
 include("conditions_specification.jl")
 include("structure_specification.jl")
 include("minimization_conditions.jl")
@@ -52,6 +81,7 @@ include("decrease_conditions.jl")
 include("decrease_conditions_RoA_aware.jl")
 include("NeuralLyapunovPDESystem.jl")
 include("numerical_lyapunov_functions.jl")
+include("neuralpde_interface.jl")
 include("local_lyapunov.jl")
 include("policy_search.jl")
 include("logger.jl")
@@ -63,7 +93,7 @@ export NeuralLyapunovStructure, NeuralLyapunovControlStructure, NoAdditionalStru
     NonnegativeStructure, PositiveSemiDefiniteStructure, get_numerical_lyapunov_function
 
 # Lux structures
-export AdditiveLyapunovNet, MultiplicativeLyapunovNet, SoSPooling,
+export AdditiveLyapunovNet, MultiplicativeLyapunovNet, VanishAt, SoSPooling,
     StrictlyPositiveSoSPooling
 
 # Minimization conditions
@@ -75,7 +105,7 @@ export LyapunovDecreaseCondition, StabilityISL, AsymptoticStability, Exponential
     DontCheckDecrease
 
 # Setting up the PDESystem for NeuralPDE
-export NeuralLyapunovSpecification, NeuralLyapunovPDESystem
+export NeuralLyapunovSpecification, NeuralLyapunovPDESystem, get_network_and_parameters
 
 # Region of attraction handling
 export RoAAwareDecreaseCondition, make_RoA_aware

@@ -8,16 +8,19 @@ functions representing the Lyapunov function and its time derivative: ``V(x), V�
 These functions can operate on a state vector or columnwise on a matrix of state vectors.
 
 The parameters `θ` of the neural network that are used in the returned functions remain on
-the same device (e.g., CPU or GPU) as they are passed in. If `θ` is on the GPU, users must
-ensure that `dynamics` can operate on GPU arrays (e.g., be careful about scalar indexing).
+the same device (e.g., CPU or GPU) as they are passed in. If `phi` is a `Vector`, the network
+output is copied to the CPU. If `phi` is a function and `θ` is on the GPU, the output stays
+there, and users must ensure that `structure` and `dynamics` can operate on GPU arrays (e.g.,
+be careful about scalar indexing).
 
 # Positional Arguments
-  - `phi`: the neural network, represented as `phi(x, θ)` if the neural network has a single
-    output, or a `Vector` of the same with one entry per neural network output.
-  - `θ`: the parameters of the neural network; If the neural network has multiple outputs,
-    `θ[:φ1]` should be the parameters of the first neural network output, `θ[:φ2]` the
-    parameters of the second (if there are multiple), and so on. If the neural network has a
-    single output, `θ` should be the parameters of the network.
+  - `phi`: the neural network, represented as a `Vector` of functions `phi[i](x, θ[:φi])`
+    with one entry per neural network output, as returned by
+    [`get_network_and_parameters`](@ref). A network with a single output can also be given
+    as one function `phi(x, θ)`.
+  - `θ`: the parameters of the neural network; if `phi` is a `Vector`, `θ[:φ1]` should be
+    the parameters of the first neural network output, `θ[:φ2]` the parameters of the second
+    (if there are multiple), and so on. If `phi` is a function, `θ` is passed to it as is.
   - `structure`: a [`NeuralLyapunovStructure`](@ref) representing the structure of the
     neural Lyapunov function.
   - `dynamics`: the system dynamics, as a function `ẋ = f(x[, u], p, t)`.
@@ -33,7 +36,9 @@ ensure that `dynamics` can operate on GPU arrays (e.g., be careful about scalar 
     when `use_V̇_structure` is `false`.
   - `jac`: a function for calculating Jacobians; defaults to (and expects same arguments as)
     `DifferentiationInterface.jacobian` with an `AutoForwardDiff` backend; only used when
-    `use_V̇_structure` is `true`.
+    `use_V̇_structure` is `true` and `J_net` is omitted. When any participating network's
+    parameters are on an accelerator, the default backend uses a chunk size of 1 to limit
+    the size of dual numbers in nested differentiation.
   - `J_net`: the Jacobian of the neural network, specified as a function
     `J_net(phi, θ, state)`; if `isnothing(J_net)` (as is the default), `J_net` will be
     calculated using `jac`; only used when `use_V̇_structure` is `true`.
@@ -47,7 +52,7 @@ function get_numerical_lyapunov_function(
         p = SciMLBase.NullParameters(),
         use_V̇_structure::Bool = false,
         deriv = _forward_derivative,
-        jac = _forward_jacobian,
+        jac = DefaultJacobian(),
         J_net = nothing
     ) where {nc}
     # network_func is the numerical form of neural network output
@@ -67,7 +72,12 @@ function get_numerical_lyapunov_function(
     if use_V̇_structure
         # Make Jacobian of network_func
         network_jacobian = if isnothing(J_net)
-            let net = network_func, J = jac
+            jacobian = if jac isa DefaultJacobian
+                _default_jacobian(phi, θ, nc ? (1:φ_dim) : nothing)
+            else
+                jac
+            end
+            let net = network_func, J = jacobian
                 (x) -> J(net, x)
             end
         else
@@ -103,18 +113,21 @@ function get_numerical_lyapunov_function(
             get_V̇_from_deriv(
                 V,
                 dynamics,
-                copy(p),
+                _copy(p),
                 deriv,
                 get_control_structure(structure),
                 control_network,
                 copy(fixed_point)
             )
         else
-            get_V̇_from_deriv(V, dynamics, copy(p), deriv)
+            get_V̇_from_deriv(V, dynamics, _copy(p), deriv)
         end
         return V, V̇
     end
 end
+
+_copy(p) = copy(p)
+_copy(p::Union{Tuple, NamedTuple}) = p
 
 function get_numerical_V(V_structure, net, x0)
     V(x::AbstractVector) = V_structure(net, x, x0)

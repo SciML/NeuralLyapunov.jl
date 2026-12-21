@@ -1,11 +1,13 @@
 using NeuralPDE, Lux, NeuralLyapunov, SciMLBase
 using ModelingToolkitBase: @named
 using OrdinaryDiffEqTsit5: Tsit5
-import Boltz.Layers: PeriodicEmbedding, MLP
+import Boltz.Layers: MLP
 import Optimization
 using OptimizationOptimisers: Adam
 using StableRNGs, Random
 using Test, LinearAlgebra, ForwardDiff
+
+include(joinpath(@__DIR__, "..", "periodic_embedding.jl"))
 
 rng = StableRNG(0)
 Random.seed!(200)
@@ -39,7 +41,7 @@ dim_u = 1
 dim_output = dim_phi + dim_u
 chain = [
     Chain(
-        PeriodicEmbedding([1], Float32[2π]),
+        WrappedFunction(periodic_embedding),
         MLP(dim_state + 1, (dim_hidden, dim_hidden, 1), tanh)
     ) for _ in 1:dim_output
 ]
@@ -47,7 +49,7 @@ ps, st = Lux.setup(rng, chain)
 
 # Define neural network discretization
 strategy = QuasiRandomTraining(10000)
-discretization = PhysicsInformedNN(chain, strategy; init_params = ps, init_states = st)
+discretization = PhysicsInformedNN(chain, strategy; init_params = ps)
 
 # Define neural Lyapunov structure and corresponding minimization condition
 periodic_pos_def = function (state, fixed_point)
@@ -91,11 +93,12 @@ prob = discretize(pde_system, discretization)
 ########################## Solve OptimizationProblem ##########################
 
 res = Optimization.solve(prob, Adam(0.05f0); maxiters = 300)
+prob = Optimization.remake(prob, u0 = res.original_sol.u)
+res = Optimization.solve(prob, Adam(0.001f0); maxiters = 100)
 
 ########################### Get numerical functions ###########################
 
-net = discretization.phi
-θ = res.u.depvar
+net, θ = get_network_and_parameters(prob, res)
 
 (V, V̇) = get_numerical_lyapunov_function(
     net,

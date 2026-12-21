@@ -1,4 +1,5 @@
 using NeuralPDE, NeuralLyapunov, SciMLBase
+using ADTypes: AutoZygote
 using ModelingToolkitBase: @named
 import Optimization
 using OptimizationOptimisers: Adam
@@ -35,11 +36,10 @@ const gpud = CUDADevice()
 ps, st = Lux.setup(rng, chain)
 ps = ps |> ComponentArray |> gpud |> f32
 @test get_device_type(ps) <: CUDADevice
-st = st |> gpud |> f32
 
 # Define training strategy
 strategy = QuasiRandomTraining(2500)
-discretization = PhysicsInformedNN(chain, strategy; init_params = ps, init_states = st)
+discretization = PhysicsInformedNN(chain, strategy; init_params = cpu_device()(ps))
 
 # Define neural Lyapunov structure and corresponding minimization condition
 structure = NoAdditionalStructure()
@@ -58,19 +58,26 @@ spec = NeuralLyapunovSpecification(structure, minimization_condition, decrease_c
 
 ######################## Construct OptimizationProblem ########################
 
-prob = discretize(pde_system, discretization)
+# Train on the GPU, drawing new collocation points at every iteration
+prob = NeuralLyapunov.move_to_device(
+    discretize(pde_system, discretization; adtype = AutoZygote()), gpud
+)
+@test get_device_type(prob.u0) <: CUDADevice
 sym_prob = symbolic_discretize(pde_system, discretization)
 
 ########################## Solve OptimizationProblem ##########################
 
 res = Optimization.solve(prob, Adam(0.01f0); maxiters = 300)
-prob = Optimization.remake(prob, u0 = res.u)
+prob = Optimization.remake(prob, u0 = res.original_sol.u)
 res = Optimization.solve(prob, Adam(1.0f-4); maxiters = 300)
+@test get_device_type(res.original_sol.u) <: CUDADevice
 
 ###################### Get numerical numerical functions ######################
+phi, θ = get_network_and_parameters(prob, res)
+@test get_device_type(θ) <: CUDADevice
 (V, V̇) = get_numerical_lyapunov_function(
-    discretization.phi,
-    res.u,
+    phi,
+    θ,
     structure,
     f,
     fixed_point;
@@ -83,14 +90,15 @@ res = Optimization.solve(prob, Adam(1.0f-4); maxiters = 300)
 xs = lb[1]:Δx:ub[1]
 vs = lb[2]:Δv:ub[2]
 states = Iterators.map(collect, Iterators.product(xs, vs))
-V_samples_gpu = vec(V(reduce(hcat, states)))
-@test_throws MethodError V̇_samples_gpu = vec(V̇(reduce(hcat, states)))
+V_samples_structure = vec(V(reduce(hcat, states)))
+V̇_samples_structure = vec(V̇(reduce(hcat, states))) |> cpu_device()
 
 ###################### Get numerical numerical functions ######################
 # Repeated for code coverage purposes, but without using the V̇ structure
+# A single network keeps its output on the GPU
 (V, V̇) = get_numerical_lyapunov_function(
-    discretization.phi,
-    res.u,
+    only(phi),
+    θ.φ1,
     structure,
     f,
     fixed_point
@@ -108,6 +116,9 @@ V̇_samples_gpu = vec(V̇(reduce(hcat, states)))
 const cpud = cpu_device()
 V_samples = V_samples_gpu |> cpud
 V̇_samples = V̇_samples_gpu |> cpud
+@test get_device_type(V_samples_gpu) <: CUDADevice
+@test V_samples_structure ≈ V_samples
+@test V̇_samples_structure ≈ V̇_samples rtol = 1.0e-3
 
 #################################### Tests ####################################
 
