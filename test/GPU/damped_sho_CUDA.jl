@@ -63,15 +63,13 @@ prob = NeuralLyapunov.move_to_device(
     discretize(pde_system, discretization; adtype = AutoZygote()), gpud
 )
 @test get_device_type(prob.u0) <: CUDADevice
-md = pinn_metadata(prob)
-resample = (state, loss) -> (resample!(state.p, md); false)
 sym_prob = symbolic_discretize(pde_system, discretization)
 
 ########################## Solve OptimizationProblem ##########################
 
-res = Optimization.solve(prob, Adam(0.01f0); maxiters = 300, callback = resample)
+res = Optimization.solve(prob, Adam(0.01f0); maxiters = 300)
 prob = Optimization.remake(prob, u0 = res.original_sol.u)
-res = Optimization.solve(prob, Adam(1.0f-4); maxiters = 300, callback = resample)
+res = Optimization.solve(prob, Adam(1.0f-4); maxiters = 300)
 @test get_device_type(res.original_sol.u) <: CUDADevice
 
 ###################### Get numerical numerical functions ######################

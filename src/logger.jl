@@ -82,8 +82,8 @@ end
 """
     log_iteration!(cb::LossLoggingCallback, state, loss)
 
-Record `loss` as described in `LossLoggingCallback` and return whether `state` may be followed
-by evaluations of the loss in a new iteration, which is not so for the repeated final callback.
+Record `loss` as described in `LossLoggingCallback` and return whether the callback
+reported a new iteration.
 """
 function log_iteration!(cb::LossLoggingCallback, state, loss)
     pass_iteration = something(_state_property(state, :iter), 0)
@@ -108,23 +108,18 @@ end
 _state_property(state, name) = hasproperty(state, name) ? getproperty(state, name) : nothing
 
 """
-    with_training_callback(optimization_args, log_loss, redraw!)
+    with_training_callback(optimization_args, log_loss)
 
-Return `optimization_args` with its `callback` replaced by one that logs the loss with
-`log_loss::LossLoggingCallback`, then calls any user-supplied `callback`, and finally calls
-`redraw!(state)` to draw new collocation points. Points are redrawn once per iteration, and
-not after the user's callback stops the solve, so that callback sees the points at which
-`loss` was evaluated. The exception is the repeated final callback that OptimizationOptimisers
-issues with `save_best = true`: it reports the best loss, from an earlier set of points.
+Return `optimization_args` with a callback that logs the loss with
+`log_loss::LossLoggingCallback`, then calls the user-supplied callback and
+returns its stop decision.
 """
-function with_training_callback(optimization_args, log_loss, redraw!)
+function with_training_callback(optimization_args, log_loss)
     args = Dict{Symbol, Any}(pairs((; optimization_args...)))
     user_callback = pop!(args, :callback, Returns(false))
     args[:callback] = function (state, loss, rest...)
-        new_iteration = log_iteration!(log_loss, state, loss)
-        stop = user_callback(state, loss, rest...)
-        new_iteration && stop !== true && redraw!(state)
-        return stop
+        log_loss(state, loss)
+        return user_callback(state, loss, rest...)
     end
     return args
 end

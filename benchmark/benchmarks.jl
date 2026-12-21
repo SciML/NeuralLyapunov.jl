@@ -87,12 +87,6 @@ SUITE["construction"]["discretize"] = @benchmarkable discretize(
 # =============================================================================
 
 prob = discretize(pde_system, discretization)
-resample = if isdefined(NeuralPDE, :pinn_metadata)
-    md = NeuralPDE.pinn_metadata(prob)
-    (state, loss) -> (NeuralPDE.resample!(state.p, md); false)
-else
-    (state, loss) -> false
-end
 
 # NeuralPDE 7 evaluates the networks on a grid unless the solution is left unwrapped
 solve_kwargs = isdefined(NeuralPDE, :pinn_metadata) ? (; wrap = Val(false)) : (;)
@@ -100,7 +94,7 @@ solve_kwargs = isdefined(NeuralPDE, :pinn_metadata) ? (; wrap = Val(false)) : (;
 SUITE["solve"] = BenchmarkGroup()
 
 SUITE["solve"]["adam_5iters"] = @benchmarkable solve(
-    $prob, Adam(0.1); maxiters = 5, callback = $resample, $solve_kwargs...
+    $prob, Adam(0.1); maxiters = 5, $solve_kwargs...
 ) seconds = 240
 
 # =============================================================================

@@ -85,13 +85,10 @@ spec = NeuralLyapunovSpecification(structure, minimization_condition, decrease_c
 
 sym_prob = symbolic_discretize(pde_system, discretization)
 prob = discretize(pde_system, discretization)
-# Draw new collocation points at every iteration
-md = pinn_metadata(prob)
-resample = (state, loss) -> (resample!(state.p, md); false)
 
 ########################## Solve OptimizationProblem ##########################
 
-res = Optimization.solve(prob, Adam(0.05f0); maxiters = 300, callback = resample)
+res = Optimization.solve(prob, Adam(0.05f0); maxiters = 300)
 
 ########################### Get numerical functions ###########################
 

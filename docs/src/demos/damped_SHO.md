@@ -74,13 +74,10 @@ spec = NeuralLyapunovSpecification(structure, minimization_condition, decrease_c
 ######################## Construct OptimizationProblem ########################
 
 prob = discretize(pde_system, discretization)
-# Draw new collocation points at every iteration
-md = pinn_metadata(prob)
-resample = (state, loss) -> (resample!(state.p, md); false)
 
 ########################## Solve OptimizationProblem ##########################
 
-res = Optimization.solve(prob, OptimizationOptimisers.Adam(); maxiters = 500, callback = resample)
+res = Optimization.solve(prob, OptimizationOptimisers.Adam(); maxiters = 500)
 
 ###################### Get numerical numerical functions ######################
 net, θ = get_network_and_parameters(prob, res)
@@ -206,13 +203,10 @@ Now, we solve the PDESystem using NeuralPDE the same way we would any PINN probl
 
 ```@example SHO
 prob = discretize(pde_system, discretization)
-# Draw new collocation points at every iteration
-md = pinn_metadata(prob)
-resample = (state, loss) -> (resample!(state.p, md); false)
 
 import Optimization, OptimizationOptimisers
 
-res = Optimization.solve(prob, OptimizationOptimisers.Adam(); maxiters = 500, callback = resample)
+res = Optimization.solve(prob, OptimizationOptimisers.Adam(); maxiters = 500)
 
 net, θ = get_network_and_parameters(prob, res)
 ```

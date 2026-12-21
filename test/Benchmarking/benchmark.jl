@@ -813,25 +813,28 @@ end
     optimization_args = (; maxiters = 4)
     # Without a rectifier, the loss is not zero wherever the decrease condition holds
     decrease = AsymptoticStability(; rectifier = identity)
-    train(strategy, opt) = decay_benchmark(
-        Dense(1 => 1, tanh), strategy, opt; decrease, optimization_args, log_frequency = 1
-    )
+    function train(strategy, opt; dim = 1)
+        chain = Dense(dim => 1, tanh)
+        init_params = Lux.initialparameters(StableRNG(0), chain)
+        return decay_benchmark(
+            chain, strategy, opt; dim, init_params, decrease, optimization_args, log_frequency = 1
+        )
+    end
 
     opt = MinimalStateTestOptimizer(Float64[])
     out = train(StochasticTraining(4), opt)
-    @test allunique(opt.losses)
+    @test allequal(opt.losses)
     @test out.training_losses.Iteration == 0:3
     @test out.training_losses.Loss == opt.losses
 
-    # With a zero step, only new collocation points change the loss
-    @test allunique(train(StochasticTraining(4), Adam(0.0)).training_losses.Loss)
-
-    # Every pass redraws the points after its first evaluation
-    opt = MinimalStateTestOptimizer(Float64[])
-    out = train(StochasticTraining(4), [opt, opt])
-    @test length(opt.losses) == 8
-    @test allunique(opt.losses[1:4]) && allunique(opt.losses[5:8])
-    @test out.training_losses.Loss == opt.losses
+    # With a zero step, only new collocation points change the loss.
+    # One-dimensional Latin hypercube draws only permute the same set of points.
+    for (strategy, dim) in ((StochasticTraining(4), 1), (QuasiRandomTraining(16), 2))
+        out = train(strategy, [Adam(0.0), Adam(0.0)]; dim)
+        @test out.training_losses.Iteration == 1:8
+        losses = out.training_losses.Loss
+        @test allunique(losses[1:4]) && allunique(losses[5:8])
+    end
 
     @test_logs (:warn, r"ignores `minibatch`") match_mode = :any train(
         QuasiRandomTraining(4; resampling = false, minibatch = 3), Adam(0.0)

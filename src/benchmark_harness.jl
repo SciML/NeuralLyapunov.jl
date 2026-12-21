@@ -91,9 +91,8 @@ the user or generated automatically).
   - `log_frequency`: frequency (in iterations) at which to log the training loss; defaults
     to `50`. For optimizers with `SciMLBase.allowscallback(opt) == true`, the loss is
     recorded by an Optimization.jl callback, which then calls any `callback` supplied in
-    `optimization_args` and draws new collocation points with `NeuralPDE.resample!` (a no-op
-    for training strategies that do not resample). Other optimizers train on one fixed set
-    of collocation points.
+    `optimization_args`. For strategies that resample, NeuralPDE draws new collocation
+    points between Optimisers.jl steps. Other optimizers use fixed collocation points.
   - `simulation_time`: simulation end time for checking if trajectory from a point reaches
     equilibrium
   - `ode_solver`: differential equation solver used in simulating the system for evaluation.
@@ -543,13 +542,10 @@ function _benchmark(
 end
 
 function _pass_optimization_args(prob, opt, optimization_args, log_loss)
-    md = pinn_metadata(prob)
     if SciMLBase.allowscallback(opt)
-        # Some solvers leave the parameters out of the callback state, or pass only `u`
-        redraw!(state) = resample!(something(_state_property(state, :p), prob.p), md)
-        return with_training_callback(optimization_args, log_loss, redraw!)
+        return with_training_callback(optimization_args, log_loss)
     end
-    if resamples(md.disc.strategy)
+    if resamples(pinn_metadata(prob).disc.strategy)
         @warn "$(nameof(typeof(opt))) does not support callbacks, so it trains on one fixed \
         set of collocation points instead of resampling them at every iteration."
     end

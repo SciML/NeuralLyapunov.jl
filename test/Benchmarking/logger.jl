@@ -64,18 +64,19 @@ end
 @testset "Training callback" for optimization_args in (
         (; maxiters = 5), [:maxiters => 5], Dict(:maxiters => 5),
     )
-    events = Symbol[]
-    user_callback = (state, l) -> (push!(events, :user); state.iter == 3)
-    redraw!(state) = push!(events, :redraw)
-    log_loss = LossLoggingCallback(NeuralLyapunovBenchmarkLogger(), 1)
+    logged_at_callback = Int[]
+    logger = NeuralLyapunovBenchmarkLogger()
+    user_callback = (state, l) -> (push!(logged_at_callback, last(logger.iterations)); state.iter == 3)
+    log_loss = LossLoggingCallback(logger, 1)
     args = with_training_callback(
-        (; optimization_args..., callback = user_callback), log_loss, redraw!
+        (; optimization_args..., callback = user_callback), log_loss
     )
     @test args[:maxiters] == 5
     @test [args[:callback]((; iter), 1.0) for iter in (1, 2, 2, 3)] == [false, false, false, true]
-    @test events == [:user, :redraw, :user, :redraw, :user, :user]
+    @test logged_at_callback == [1, 2, 2, 3]
+    @test logger.iterations == 1:3
 
-    args = with_training_callback(optimization_args, log_loss, redraw!)
+    args = with_training_callback(optimization_args, log_loss)
     @test args[:callback]((; iter = 4), 1.0) === false
-    @test last(events) === :redraw
+    @test logger.iterations == 1:4
 end

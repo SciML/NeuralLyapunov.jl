@@ -32,9 +32,10 @@ V, V̇ = get_numerical_lyapunov_function(phi, θ, structure, f, fixed_point)
 
 ## Training
 
-NeuralPDE 7 draws new collocation points only through `NeuralPDE.resample!`.
-`benchmark` calls it after every iteration; when calling `solve` directly, call it from a callback, as shown in [Training on a GPU](@ref).
+NeuralPDE redraws collocation points between Optimisers.jl steps for strategies that resample, both in `benchmark` and when calling `solve` directly.
+For a fixed batch when calling `solve` directly, set `resampling = false` on `PhysicsInformedNN`.
+Optimizers that need deterministic objective evaluations use fixed points automatically.
 `QuasiRandomTraining(...; resampling = false, minibatch = n)` trains on one fixed set of points, and `QuadratureTraining` needs a fixed-node rule such as `Integrals.GaussLegendre`.
 
 `benchmark` logs losses at the optimizer's own iteration numbers, continued across optimization passes.
-Optimizers without callback support train without logging losses or redrawing points.
+Optimizers without callback support train without logging losses.
