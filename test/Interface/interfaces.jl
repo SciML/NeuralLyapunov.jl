@@ -62,6 +62,21 @@ NeuralLyapunov.get_decrease_condition(::GenericDecreaseCondition) =
     @test NeuralLyapunov.get_control_dim(augmented) == 1
 end
 
+@testset "V̇ with policy search uses the control outputs" begin
+    # ẋ = u(x) = -x and V(x) = x², so V̇(x) = -2x²
+    phi = [(x, θ) -> x, (x, θ) -> -x]
+    θ = (; φ1 = nothing, φ2 = nothing)
+    structure = NeuralLyapunov.add_policy_search(NonnegativeStructure(1), 1)
+    dynamics = (x, u, p, t) -> u
+    for use_V̇_structure in (false, true)
+        _, V̇ = get_numerical_lyapunov_function(
+            phi, θ, structure, dynamics, [0.0]; use_V̇_structure
+        )
+        @test only(V̇([1.0])) ≈ -2.0
+        @test vec(V̇([1.0 -0.5])) ≈ [-2.0, -0.5]
+    end
+end
+
 @testset "Condition interfaces" begin
     V = x -> sum(abs2, x)
     V̇ = x -> -sum(abs2, x)
