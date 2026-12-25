@@ -504,7 +504,11 @@ function _domain_bounds_for_state(state, domains)
             lazy"Expected one domain per state; got $(length(domains)) domains for $n states."
         )
     )
-    T = promote_type(typeof(first(domains).domain.left), typeof(first(domains).domain.right))
+    T = mapreduce(
+        d -> promote_type(typeof(d.domain.left), typeof(d.domain.right)),
+        promote_type,
+        domains
+    )
     lb = Vector{T}(undef, n)
     ub = Vector{T}(undef, n)
     for i in 1:n
@@ -536,7 +540,12 @@ end
 
 function _vector_reference_value(val)
     if val isa AbstractArray
-        return collect(val)
+        ndims(val) <= 1 || throw(
+            ArgumentError(
+                lazy"Reference policy values must be scalars, tuples, vectors, or 0-dimensional arrays; got a $(ndims(val))-dimensional array of size $(size(val))."
+            )
+        )
+        return collect(vec(val))
     elseif val isa Tuple
         return collect(val)
     else
