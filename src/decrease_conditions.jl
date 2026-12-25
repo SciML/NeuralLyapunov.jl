@@ -242,6 +242,134 @@ function ExponentialStability(
     )
 end
 
+# Softplus keeps the searched exponential rate positive. The stable real form is also
+# Symbolics-traceable, so the same expression can appear in the generated PDESystem.
+_softplus(t) = log1p(exp(-abs(t))) + max(t, zero(t))
+
+function _inv_softplus(k::Real)
+    k > 0 || throw(ArgumentError(lazy"`k0` must be positive, got $k."))
+    return k > oftype(k, 20) ? k : log(expm1(k))
+end
+
+"""
+    SearchExponentialStability(; k0, weight, rectifier)
+
+Construct a decrease condition that searches for an exponential decay rate during training.
+
+The Lyapunov condition is ``V̇(x) ≤ -k V(x)`` with a trainable ``k > 0``. The rate is
+represented as ``k = \\operatorname{softplus}(k')`` so that positivity is enforced while
+``k'`` remains unconstrained. [`NeuralLyapunovPDESystem`](@ref) adds ``k'`` as a
+`PDESystem` parameter named `k_exp`. Discretize with NeuralPDE's
+`PhysicsInformedNN(...; param_estim = true)` so that ``k'`` is optimized together with the
+neural-network weights.
+
+Without a reward for large ``k``, training drives the rate toward zero because a smaller
+rate makes the decrease inequality easier. Pass
+[`search_exponential_stability_loss`](@ref) as NeuralPDE's `additional_loss` to encourage
+larger rates. After training, recover ``k`` with [`exponential_stability_rate`](@ref).
+
+When the dynamics have parameters, [`NeuralLyapunovPDESystem`](@ref) substitutes their
+numeric values into the generated equations so that NeuralPDE's `param_estim = true`
+trains only `k_exp`.
+
+# Keyword Arguments
+  - `k0`: initial guess for ``k``. Defaults to `1`.
+  - `weight`: coefficient of the additional loss ``-\\texttt{weight} \\, k``. Defaults to
+    `1e-4`. Larger values push ``k`` up faster and can violate the decrease inequality.
+  - `rectifier`: same role as in [`ExponentialStability`](@ref).
+
+# Examples
+
+```jldoctest
+julia> SearchExponentialStability()
+SearchExponentialStability
+    Initial rate guess k0 = 1.0
+    Search weight = 0.0001
+LyapunovDecreaseCondition
+    Trains for V̇(x) + V(x)*(log1p(exp(-abs(k_exp))) + max(k_exp, 0)) ≤ 0
+    with approximation a ≤ 0 => max(0, a) ≈ 0
+```
+"""
+struct SearchExponentialStability{R, T <: Real} <: AbstractLyapunovDecreaseCondition
+    k0::T
+    weight::T
+    rectifier::R
+    condition::LyapunovDecreaseCondition
+end
+
+function SearchExponentialStability(;
+        k0::Real = 1.0,
+        weight::Real = 1.0e-4,
+        rectifier = (t) -> max(zero(t), t)
+    )
+    k0 > 0 || throw(ArgumentError(lazy"`k0` must be positive, got $k0."))
+    weight ≥ 0 || throw(ArgumentError(lazy"`weight` must be nonnegative, got $weight."))
+    k_exp = only(@parameters k_exp)
+    condition = LyapunovDecreaseCondition(
+        true,
+        (V, dVdt) -> dVdt + _softplus(k_exp) * V,
+        (x, x0) -> zero(eltype(x)),
+        rectifier
+    )
+    T = typeof(float(k0))
+    return SearchExponentialStability{typeof(rectifier), T}(
+        T(k0), T(weight), rectifier, condition
+    )
+end
+
+function Base.show(io::IO, cond::SearchExponentialStability)
+    println(io, "SearchExponentialStability")
+    println(io, "    Initial rate guess k0 = ", cond.k0)
+    println(io, "    Search weight = ", cond.weight)
+    print(io, cond.condition)
+    return
+end
+
+check_decrease(cond::SearchExponentialStability)::Bool = check_decrease(cond.condition)
+
+function get_decrease_condition(cond::SearchExponentialStability)
+    return get_decrease_condition(cond.condition)
+end
+
+"""
+    exponential_stability_rate(k_prime)
+    exponential_stability_rate(p)
+
+Recover the positive exponential rate ``k = \\operatorname{softplus}(k')`` from the
+unconstrained parameter used by [`SearchExponentialStability`](@ref).
+
+If `p` is a vector, the last entry is treated as ``k'``. After NeuralPDE training with
+`param_estim = true`, pass `res.u.p`.
+"""
+exponential_stability_rate(k_prime::Real) = _softplus(k_prime)
+exponential_stability_rate(p::AbstractVector) = exponential_stability_rate(p[end])
+
+"""
+    search_exponential_stability_loss(cond)
+
+Return a NeuralPDE `additional_loss(phi, θ, p_)` that encourages a large exponential rate
+when `cond` is a [`SearchExponentialStability`](@ref) or a
+[`RoAAwareDecreaseCondition`](@ref) wrapping one.
+
+The returned function is ``-\\texttt{weight} \\, k`` with
+``k = \\operatorname{softplus}(k')`` and ``k'`` taken from the last entry of `p_`.
+Use it together with
+`PhysicsInformedNN(...; param_estim = true, additional_loss = ...)`.
+"""
+function search_exponential_stability_loss(cond::SearchExponentialStability)
+    weight = cond.weight
+    return (phi, θ, p_) -> -weight * exponential_stability_rate(p_)
+end
+
+function search_exponential_stability_loss(cond::AbstractLyapunovDecreaseCondition)
+    throw(
+        ArgumentError(
+            lazy"`search_exponential_stability_loss` requires a \
+                `SearchExponentialStability` condition, got $(typeof(cond))."
+        )
+    )
+end
+
 """
     DontCheckDecrease()
 
