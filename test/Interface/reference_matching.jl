@@ -203,11 +203,10 @@ end
     @test matching_residual(pde_int, equations(pde_int)[1], ordered, [φ_val]) ≈ expected
 
     # Mixed Float64 and BigFloat bounds: the BigFloat values must survive unrounded.
+    @variables xa xb
     big_ub = big"3.14159265358979323846264338327950288419716939937510582097494459"
-    mixed = [θ ∈ (-1.0, 1.0), ω ∈ (-big_ub, big_ub)]
-    lb_big, ub_big = NeuralLyapunov._domain_bounds_for_state(
-        [θ, ω], map(d -> d.variables ∈ d.domain, mixed)
-    )
+    mixed = [xa ∈ (-1.0, 1.0), xb ∈ (-big_ub, big_ub)]
+    lb_big, ub_big = NeuralLyapunov._domain_bounds_for_state([xa, xb], mixed)
     @test eltype(lb_big) == BigFloat
     @test lb_big == [big(-1.0), -big_ub]
     @test ub_big == [big(1.0), big_ub]
