@@ -24,8 +24,11 @@ run_tests(;
     end,
     groups = Dict(
         "Interface" => function ()
-            return @time @safetestset "Generic interface contracts" begin
+            @time @safetestset "Generic interface contracts" begin
                 include(joinpath(@__DIR__, "Interface", "interfaces.jl"))
+            end
+            return @time @safetestset "Reference matching" begin
+                include(joinpath(@__DIR__, "Interface", "reference_matching.jl"))
             end
         end,
         "Policy_search" => function ()
