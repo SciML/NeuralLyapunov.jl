@@ -92,4 +92,9 @@ end
     decrease = GenericDecreaseCondition()
     @test NeuralLyapunov.check_decrease(decrease)
     @test NeuralLyapunov.get_decrease_condition(decrease)(V, V̇, state, fixed_point) == -13.0
+
+    search = SearchExponentialStability(; k0 = 0.5)
+    @test NeuralLyapunov.check_decrease(search)
+    residual = NeuralLyapunov.get_decrease_condition(search)(V, V̇, state, fixed_point)
+    @test residual isa Real
 end

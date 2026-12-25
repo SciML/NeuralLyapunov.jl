@@ -190,3 +190,7 @@ function make_RoA_aware(
         out_of_RoA_penalty
     )
 end
+
+function search_exponential_stability_loss(cond::RoAAwareDecreaseCondition)
+    return search_exponential_stability_loss(cond.cond)
+end

@@ -72,7 +72,8 @@ export LyapunovMinimizationCondition, StrictlyPositiveDefinite, PositiveSemiDefi
 
 # Decrease conditions
 export LyapunovDecreaseCondition, StabilityISL, AsymptoticStability, ExponentialStability,
-    DontCheckDecrease
+    SearchExponentialStability, exponential_stability_rate,
+    search_exponential_stability_loss, DontCheckDecrease
 
 # Setting up the PDESystem for NeuralPDE
 export NeuralLyapunovSpecification, NeuralLyapunovPDESystem

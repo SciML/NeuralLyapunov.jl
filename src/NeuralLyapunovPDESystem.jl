@@ -39,6 +39,12 @@ Construct a `ModelingToolkit.PDESystem` representing the specified neural Lyapun
     is inferred by the presence of unbound inputs and when `dynamics` is an `ODEFunction` or
     an `ODEInputFunction`, the value is inferred by the type of `dynamics`.
   - `name`: the name of the constructed `PDESystem`.
+
+When `spec.decrease_condition` is a [`SearchExponentialStability`](@ref) (or a
+[`RoAAwareDecreaseCondition`](@ref) wrapping one), the constructed `PDESystem` includes a
+trainable parameter `k_exp`. Dynamics parameters are substituted with their numeric values
+so that NeuralPDE parameter estimation trains only the exponential rate. Discretize with
+`param_estim = true` and [`search_exponential_stability_loss`](@ref).
 """
 function NeuralLyapunovPDESystem(
         dynamics,
@@ -259,6 +265,7 @@ function _NeuralLyapunovPDESystem(
     structure = spec.structure
     minimization_condition = spec.minimization_condition
     decrease_condition = spec.decrease_condition
+    search_condition = _search_exponential_stability(decrease_condition)
 
     ################## Define Lyapunov function & derivative ##################
     output_dim = get_network_dim(structure)
@@ -280,11 +287,19 @@ function _NeuralLyapunovPDESystem(
     _V = get_V(structure)
     V(x) = _V(φ, x, fixed_point)
 
+    # When searching for the exponential rate, keep system parameters numeric so
+    # NeuralPDE `param_estim = true` trains only `k_exp`.
+    dynamics_params = if search_condition === nothing
+        params
+    else
+        _numeric_dynamics_parameters(params, initial_conditions)
+    end
+
     # V̇(x) is the symbolic time derivative of the Lyapunov function
     if policy_search
-        f = x -> dynamics(x, u(x), params, 0)
+        f = x -> dynamics(x, u(x), dynamics_params, 0)
     else
-        f = x -> dynamics(x, params, 0)
+        f = x -> dynamics(x, dynamics_params, 0)
     end
     _V̇ = get_V̇(structure)
     Jφ(x) = Symbolics.jacobian(φ(x), x)
@@ -355,14 +370,53 @@ function _NeuralLyapunovPDESystem(
 
     ########################### Construct PDESystem ###########################
     dvs = policy_search ? vcat(φ(state), φu(state)) : φ(state)
+    pde_params, pde_initial_conditions = if search_condition === nothing
+        (params, initial_conditions)
+    else
+        _search_rate_pde_parameters(params, search_condition)
+    end
     return PDESystem(
         eqs,
         bcs,
         domains,
         state,
         dvs,
-        params;
-        initial_conditions,
+        pde_params;
+        initial_conditions = pde_initial_conditions,
         name
     )
+end
+
+_search_exponential_stability(::Any) = nothing
+_search_exponential_stability(cond::SearchExponentialStability) = cond
+function _search_exponential_stability(cond::RoAAwareDecreaseCondition)
+    return _search_exponential_stability(cond.cond)
+end
+
+function _numeric_dynamics_parameters(params, initial_conditions)
+    (params isa SciMLBase.NullParameters || isempty(params)) && return params
+    values = map(params) do param
+        haskey(initial_conditions, param) || throw(
+            ArgumentError(
+                lazy"SearchExponentialStability needs a numeric value for \
+                    dynamics parameter $param."
+            )
+        )
+        return Symbolics.value(initial_conditions[param])
+    end
+    return collect(values)
+end
+
+function _search_rate_pde_parameters(params, search_condition::SearchExponentialStability)
+    k_exp = only(@parameters k_exp)
+    if !(params isa SciMLBase.NullParameters) && !isempty(params)
+        param_names = Symbol.(nameof.(Symbolics.unwrap.(params)))
+        :k_exp in param_names && throw(
+            ArgumentError(
+                lazy"Dynamics parameter name `k_exp` collides with the searchable \
+                    exponential rate."
+            )
+        )
+    end
+    return [k_exp], Dict(k_exp => _inv_softplus(search_condition.k0))
 end
