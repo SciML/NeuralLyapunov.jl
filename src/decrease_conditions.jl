@@ -242,13 +242,18 @@ function ExponentialStability(
     )
 end
 
-# Softplus keeps the searched exponential rate positive. The stable real form is also
-# Symbolics-traceable, so the same expression can appear in the generated PDESystem.
-_softplus(t) = log1p(exp(-abs(t))) + max(t, zero(t))
+# Softplus keeps the searched exponential rate positive. Its argument is clamped at
+# `_SOFTPLUS_LINEAR` so `exp` cannot overflow; beyond it the function continues linearly.
+# Unlike the `abs`/`max` form, this has derivative 1/2 at 0 under Zygote, and it is
+# Symbolics-traceable so the same expression appears in the generated PDESystem.
+const _SOFTPLUS_LINEAR = 20
+_softplus(t) = log1p(exp(min(t, oftype(t, _SOFTPLUS_LINEAR)))) +
+    max(t - oftype(t, _SOFTPLUS_LINEAR), zero(t))
 
 function _inv_softplus(k::Real)
     k > 0 || throw(ArgumentError(lazy"`k0` must be positive, got $k."))
-    return k > oftype(k, 20) ? k : log(expm1(k))
+    knee = _softplus(oftype(float(k), _SOFTPLUS_LINEAR))
+    return k > knee ? k - knee + _SOFTPLUS_LINEAR : log(expm1(k))
 end
 
 """
@@ -267,6 +272,8 @@ Without a reward for large ``k``, training drives the rate toward zero because a
 rate makes the decrease inequality easier. Pass
 [`search_exponential_stability_loss`](@ref) as NeuralPDE's `additional_loss` to encourage
 larger rates. After training, recover ``k`` with [`exponential_stability_rate`](@ref).
+The reward competes with the decrease penalty, so the recovered ``k`` is a candidate rate:
+check ``V̇(x) + k V(x) ≤ 0`` on a validation grid before relying on it.
 
 When the dynamics have parameters, [`NeuralLyapunovPDESystem`](@ref) substitutes their
 numeric values into the generated equations so that NeuralPDE's `param_estim = true`
@@ -275,7 +282,8 @@ trains only `k_exp`.
 # Keyword Arguments
   - `k0`: initial guess for ``k``. Defaults to `1`.
   - `weight`: coefficient of the additional loss ``-\\texttt{weight} \\, k``. Defaults to
-    `1e-4`. Larger values push ``k`` up faster and can violate the decrease inequality.
+    `1e-4`. Larger values push ``k`` up faster and can violate the decrease inequality;
+    start with `1e-5` or smaller if the validation residual is positive.
   - `rectifier`: same role as in [`ExponentialStability`](@ref).
 
 # Examples
@@ -286,7 +294,7 @@ SearchExponentialStability
     Initial rate guess k0 = 1.0
     Search weight = 0.0001
 LyapunovDecreaseCondition
-    Trains for V̇(x) + V(x)*(log1p(exp(-abs(k_exp))) + max(k_exp, 0)) ≤ 0
+    Trains for V̇(x) + V(x)*(log1p(exp(min(k_exp, 20))) + max(-20 + k_exp, 0)) ≤ 0
     with approximation a ≤ 0 => max(0, a) ≈ 0
 ```
 """

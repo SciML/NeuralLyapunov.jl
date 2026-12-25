@@ -15,6 +15,11 @@ println("Search exponential stability rate")
     @test_throws ArgumentError SearchExponentialStability(; weight = -1.0)
     @test exponential_stability_rate(0.0) ≈ log(2)
     @test exponential_stability_rate([-2.0, 0.0]) ≈ log(2)
+    for k in (0.2, 1.0, 20.0, 25.0, 100.0)
+        @test exponential_stability_rate(NeuralLyapunov._inv_softplus(k)) ≈ k
+    end
+    @test exponential_stability_rate(1.0e3) ≈ 1.0e3
+    @test exponential_stability_rate(-1.0e3) == 0
     @test_throws ArgumentError search_exponential_stability_loss(ExponentialStability(0.5))
 end
 
@@ -67,24 +72,19 @@ end
     @test occursin("k_exp", string(only(pde_roa.ps)))
 end
 
-@testset "SearchExponentialStability trains a positive rate" begin
-    rng = StableRNG(1)
+function train_searched_rate(; k0, weight, maxiters, lr)
     dynamics = (x, p, t) -> -x
-    lb = [-1.0]
-    ub = [1.0]
     chain = [Chain(Dense(1, 8, tanh), Dense(8, 1))]
-    ps, st = Lux.setup(rng, chain)
+    ps, st = Lux.setup(StableRNG(1), chain)
     ps = Lux.f64(ps)
     st = Lux.f64(st)
 
-    k0 = 0.2
-    decrease_condition = SearchExponentialStability(; k0, weight = 1.0e-4)
+    decrease_condition = SearchExponentialStability(; k0, weight)
+    structure = NonnegativeStructure(1; δ = 0.1)
     spec = NeuralLyapunovSpecification(
-        NonnegativeStructure(1; δ = 0.1),
-        DontCheckNonnegativity(),
-        decrease_condition,
+        structure, DontCheckNonnegativity(), decrease_condition
     )
-    @named pde_system = NeuralLyapunovPDESystem(dynamics, lb, ub, spec)
+    @named pde_system = NeuralLyapunovPDESystem(dynamics, [-1.0], [1.0], spec)
     discretization = PhysicsInformedNN(
         chain,
         QuasiRandomTraining(200);
@@ -95,10 +95,30 @@ end
     )
     prob = discretize(pde_system, discretization)
     @test exponential_stability_rate(prob.u0.p) ≈ k0
+    res = Optimization.solve(prob, OptimizationOptimisers.Adam(lr); maxiters)
+    return res, discretization, structure, dynamics
+end
 
-    res = Optimization.solve(prob, OptimizationOptimisers.Adam(0.05); maxiters = 400)
+@testset "SearchExponentialStability trains a certified rate" begin
+    k0 = 0.2
+    res, discretization, structure, dynamics = train_searched_rate(;
+        k0, weight = 1.0e-5, maxiters = 700, lr = 0.05
+    )
     k = exponential_stability_rate(res.u.p)
     @test isfinite(k)
-    @test k > 0
-    @test k > k0
+    @test k > 1.5k0
+
+    V, V̇ = get_numerical_lyapunov_function(
+        discretization.phi, res.u.depvar, structure, dynamics, [0.0]
+    )
+    xs = -1.0:0.01:1.0
+    @test all(>(0), V([x]) for x in xs if x != 0)
+    @test maximum(V̇([x]) + k * V([x]) for x in xs) ≤ 1.0e-4
+end
+
+@testset "SearchExponentialStability rate moves from k_exp = 0" begin
+    k0 = log(2)
+    @test NeuralLyapunov._inv_softplus(k0) ≈ 0 atol = 1.0e-12
+    res, = train_searched_rate(; k0, weight = 1.0e-3, maxiters = 20, lr = 0.01)
+    @test res.u.p[end] != 0
 end

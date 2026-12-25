@@ -41,8 +41,10 @@ Discretize with NeuralPDE using `param_estim = true` so that `k_exp` is optimize
 network weights, and pass [`search_exponential_stability_loss`](@ref) as `additional_loss`
 so training is rewarded for larger rates. After solving, convert the trained parameter with
 [`exponential_stability_rate`](@ref). The `weight` keyword controls how strongly large rates
-are preferred; if the decrease residual stays positive, lower the weight or retrain with
-[`ExponentialStability`](@ref) at a candidate rate.
+are preferred. The reward competes with the decrease penalty, so the trained rate is a
+candidate, not a certificate: evaluate ``V̇(x) + k V(x)`` on a validation grid and, if it is
+positive, lower the weight or retrain with [`ExponentialStability`](@ref) at a candidate
+rate.
 
 ```julia
 decrease_condition = SearchExponentialStability(; k0 = 0.2, weight = 1.0e-4)
