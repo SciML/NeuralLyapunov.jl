@@ -23,9 +23,42 @@ LyapunovDecreaseCondition
 ```@docs
 AsymptoticStability
 ExponentialStability
+SearchExponentialStability
+exponential_stability_rate
+search_exponential_stability_loss
 StabilityISL
 DontCheckDecrease
 ```
+
+## Searching for an exponential rate
+
+[`ExponentialStability`](@ref) needs a decay rate ``k > 0`` in advance. When that rate is
+unknown, use [`SearchExponentialStability`](@ref) instead. The generated `PDESystem` then
+contains a trainable parameter `k_exp`, and the decrease condition uses
+``k = \operatorname{softplus}(k_{\mathrm{exp}})``.
+
+Discretize with NeuralPDE using `param_estim = true` so that `k_exp` is optimized with the
+network weights, and pass [`search_exponential_stability_loss`](@ref) as `additional_loss`
+so training is rewarded for larger rates. After solving, convert the trained parameter with
+[`exponential_stability_rate`](@ref). The `weight` keyword controls how strongly large rates
+are preferred; if the decrease residual stays positive, lower the weight or retrain with
+[`ExponentialStability`](@ref) at a candidate rate.
+
+```julia
+decrease_condition = SearchExponentialStability(; k0 = 0.2, weight = 1.0e-4)
+spec = NeuralLyapunovSpecification(structure, minimization_condition, decrease_condition)
+@named pde_system = NeuralLyapunovPDESystem(dynamics, lb, ub, spec; p)
+discretization = PhysicsInformedNN(
+    chain,
+    strategy;
+    param_estim = true,
+    additional_loss = search_exponential_stability_loss(decrease_condition),
+)
+prob = discretize(pde_system, discretization)
+res = Optimization.solve(prob, Adam(); maxiters = 500)
+k = exponential_stability_rate(res.u.p)
+```
+
 
 ## Defining your own decrease condition
 
