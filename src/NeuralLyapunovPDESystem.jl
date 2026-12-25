@@ -38,6 +38,11 @@ Construct a `ModelingToolkit.PDESystem` representing the specified neural Lyapun
     actually be a fixed point; defaults to `false`; when `dynamics isa System`, the value
     is inferred by the presence of unbound inputs and when `dynamics` is an `ODEFunction` or
     an `ODEInputFunction`, the value is inferred by the type of `dynamics`.
+  - `trace_dynamics::Bool`: whether to symbolically trace `dynamics` when forming
+    ``\\dot{V}``. Defaults to `true`. Set `trace_dynamics = false` to register the supplied
+    Julia dynamics so the loss evaluates that function directly. The dynamics must accept a
+    single state vector, and a control vector when policy search is enabled; batched
+    NeuralPDE evaluations are mapped internally. Use this when `dynamics` cannot be traced.
   - `name`: the name of the constructed `PDESystem`.
 """
 function NeuralLyapunovPDESystem(
@@ -49,6 +54,7 @@ function NeuralLyapunovPDESystem(
         p = SciMLBase.NullParameters(),
         state_syms = [],
         parameter_syms = [],
+        trace_dynamics::Bool = true,
         name
     )::PDESystem
     ########################## Define state symbols ###########################
@@ -103,7 +109,8 @@ function NeuralLyapunovPDESystem(
         params,
         initial_conditions,
         policy_search,
-        name
+        name,
+        trace_dynamics
     )
 end
 
@@ -116,6 +123,7 @@ function NeuralLyapunovPDESystem(
         p = SciMLBase.NullParameters(),
         state_syms = [],
         parameter_syms = [],
+        trace_dynamics::Bool = true,
         name
     )::PDESystem
     if dynamics.mass_matrix !== I
@@ -178,6 +186,7 @@ function NeuralLyapunovPDESystem(
         p,
         state_syms = s_syms,
         parameter_syms = p_syms,
+        trace_dynamics,
         name
     )
 end
@@ -187,6 +196,7 @@ function NeuralLyapunovPDESystem(
         bounds,
         spec::NeuralLyapunovSpecification;
         fixed_point = zeros(length(bounds)),
+        trace_dynamics::Bool = true,
         name
     )::PDESystem
     ######################### Check for policy search #########################
@@ -240,7 +250,8 @@ function NeuralLyapunovPDESystem(
         setdiff(parameters(dynamics), unbound_inputs(dynamics)),
         initial_conditions(dynamics),
         policy_search,
-        name
+        name,
+        trace_dynamics
     )
 end
 
@@ -253,7 +264,8 @@ function _NeuralLyapunovPDESystem(
         params,
         initial_conditions,
         policy_search::Bool,
-        name
+        name,
+        trace_dynamics::Bool
     )::PDESystem
     ########################## Unpack specifications ##########################
     structure = spec.structure
@@ -281,10 +293,26 @@ function _NeuralLyapunovPDESystem(
     V(x) = _V(φ, x, fixed_point)
 
     # V̇(x) is the symbolic time derivative of the Lyapunov function
-    if policy_search
-        f = x -> dynamics(x, u(x), params, 0)
+    if trace_dynamics
+        if policy_search
+            f = x -> dynamics(x, u(x), params, 0)
+        else
+            f = x -> dynamics(x, params, 0)
+        end
     else
-        f = x -> dynamics(x, params, 0)
+        nstate = length(state)
+        ncontrol = policy_search ? control_dim : 0
+        registered = _register_dynamics(dynamics, params, policy_search, nstate, ncontrol)
+        if policy_search
+            f = function (x)
+                comps = (x..., _control_components(u(x))...)
+                # Registration adds methods with `@eval`, so the first call in this
+                # world age must go through `invokelatest`.
+                return collect(Base.invokelatest(registered, comps...))
+            end
+        else
+            f = x -> collect(Base.invokelatest(registered, x...))
+        end
     end
     _V̇ = get_V̇(structure)
     Jφ(x) = Symbolics.jacobian(φ(x), x)
