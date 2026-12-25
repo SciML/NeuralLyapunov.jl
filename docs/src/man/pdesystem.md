@@ -11,8 +11,10 @@ NeuralLyapunovPDESystem
 
 !!! warning
 
-    When using [`NeuralLyapunovPDESystem`](@ref), the Lyapuonv function structure, minimization and decrease conditions, and dynamics will all be symbolically traced to generate the resulting `PDESystem` equations.
+    When using [`NeuralLyapunovPDESystem`](@ref), the Lyapunov function structure, minimization and decrease conditions, and, by default, the dynamics are symbolically traced to generate the resulting `PDESystem` equations.
     In some cases tracing results in more efficient code, but in others it can result in inefficiencies or even errors.
+    Pass `trace_dynamics = false` to register the supplied Julia dynamics so the loss evaluates that function directly.
+    The dynamics must accept a single state vector, plus a control vector when policy search is enabled; batched evaluations are mapped internally.
     
     If the generated `PDESystem` is then used with NeuralPDE.jl, that library's parser will convert the equations into Julia functions representing the loss, which presents another opportunity for unexpected errors.
 
