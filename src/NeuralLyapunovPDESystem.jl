@@ -38,6 +38,17 @@ Construct a `ModelingToolkit.PDESystem` representing the specified neural Lyapun
     actually be a fixed point; defaults to `false`; when `dynamics isa System`, the value
     is inferred by the presence of unbound inputs and when `dynamics` is an `ODEFunction` or
     an `ODEInputFunction`, the value is inferred by the type of `dynamics`.
+  - `V_ref`: optional reference Lyapunov function callable as `V_ref(state)`. When provided,
+    the `PDESystem` includes the matching equation ``w(x)(V(x) - V_{ref}(x)) = 0``.
+  - `policy_ref`: optional reference policy ``\\pi_{ref}`` callable as `policy_ref(state)`.
+    When provided, the structure must include a neural controller (see
+    [`add_policy_search`](@ref)), and the `PDESystem` includes
+    ``w(x)(\\pi(x) - \\pi_{ref}(x)) = 0``.
+  - `reference_weight`: optional weight callable as `w(state)`. Used only when `V_ref` or
+    `policy_ref` is provided. Defaults to a Gaussian that equals 1 at `fixed_point` and
+    decays toward the boundary of the training domain:
+    ``w(x) = \\exp\\bigl(-\\sum_i ((x_i - x_{0,i})/s_i)^2\\bigr)``, where
+    ``s_i = \\max(x_{0,i} - lb_i, ub_i - x_{0,i})``.
   - `name`: the name of the constructed `PDESystem`.
 """
 function NeuralLyapunovPDESystem(
@@ -49,6 +60,9 @@ function NeuralLyapunovPDESystem(
         p = SciMLBase.NullParameters(),
         state_syms = [],
         parameter_syms = [],
+        V_ref = nothing,
+        policy_ref = nothing,
+        reference_weight = nothing,
         name
     )::PDESystem
     ########################## Define state symbols ###########################
@@ -103,7 +117,10 @@ function NeuralLyapunovPDESystem(
         params,
         initial_conditions,
         policy_search,
-        name
+        name;
+        V_ref,
+        policy_ref,
+        reference_weight
     )
 end
 
@@ -116,6 +133,9 @@ function NeuralLyapunovPDESystem(
         p = SciMLBase.NullParameters(),
         state_syms = [],
         parameter_syms = [],
+        V_ref = nothing,
+        policy_ref = nothing,
+        reference_weight = nothing,
         name
     )::PDESystem
     if dynamics.mass_matrix !== I
@@ -178,6 +198,9 @@ function NeuralLyapunovPDESystem(
         p,
         state_syms = s_syms,
         parameter_syms = p_syms,
+        V_ref,
+        policy_ref,
+        reference_weight,
         name
     )
 end
@@ -187,6 +210,9 @@ function NeuralLyapunovPDESystem(
         bounds,
         spec::NeuralLyapunovSpecification;
         fixed_point = zeros(length(bounds)),
+        V_ref = nothing,
+        policy_ref = nothing,
+        reference_weight = nothing,
         name
     )::PDESystem
     ######################### Check for policy search #########################
@@ -240,7 +266,10 @@ function NeuralLyapunovPDESystem(
         setdiff(parameters(dynamics), unbound_inputs(dynamics)),
         initial_conditions(dynamics),
         policy_search,
-        name
+        name;
+        V_ref,
+        policy_ref,
+        reference_weight
     )
 end
 
@@ -253,7 +282,10 @@ function _NeuralLyapunovPDESystem(
         params,
         initial_conditions,
         policy_search::Bool,
-        name
+        name;
+        V_ref = nothing,
+        policy_ref = nothing,
+        reference_weight = nothing
     )::PDESystem
     ########################## Unpack specifications ##########################
     structure = spec.structure
@@ -324,6 +356,20 @@ function _NeuralLyapunovPDESystem(
         end
     end
 
+    append!(
+        eqs,
+        _reference_matching_equations(
+            V,
+            policy_search ? u : nothing,
+            state,
+            domains,
+            fixed_point;
+            V_ref,
+            policy_ref,
+            reference_weight
+        )
+    )
+
     bcs = Equation[]
 
     if check_minimal_fixed_point(minimization_condition)
@@ -365,4 +411,135 @@ function _NeuralLyapunovPDESystem(
         initial_conditions,
         name
     )
+end
+
+function _reference_matching_equations(
+        V,
+        u,
+        state,
+        domains,
+        fixed_point;
+        V_ref,
+        policy_ref,
+        reference_weight
+    )
+    eqs = Equation[]
+    if V_ref === nothing && policy_ref === nothing
+        if reference_weight !== nothing
+            throw(
+                ArgumentError(
+                    lazy"reference_weight requires V_ref or policy_ref."
+                )
+            )
+        end
+        return eqs
+    end
+
+    if policy_ref !== nothing && u === nothing
+        throw(
+            ArgumentError(
+                lazy"policy_ref requires a neural controller; construct the structure with add_policy_search."
+            )
+        )
+    end
+
+    w = _evaluate_reference_weight(reference_weight, state, domains, fixed_point)
+
+    if V_ref !== nothing
+        V_val = _scalar_reference_value(V(state), "V")
+        V_ref_val = _scalar_reference_value(V_ref(state), "V_ref")
+        push!(eqs, w * (V_val - V_ref_val) ~ 0)
+    end
+
+    if policy_ref !== nothing
+        π_val = _vector_reference_value(u(state))
+        π_ref_val = _vector_reference_value(policy_ref(state))
+        if length(π_val) != length(π_ref_val)
+            throw(
+                ArgumentError(
+                    lazy"policy_ref returned $(length(π_ref_val)) values, but the control dimension is $(length(π_val))."
+                )
+            )
+        end
+        append!(eqs, (w .* (π_val .- π_ref_val)) .~ 0)
+    end
+
+    return eqs
+end
+
+function _evaluate_reference_weight(reference_weight, state, domains, fixed_point)
+    wfun = if reference_weight === nothing
+        lb, ub = _domain_bounds_for_state(state, domains)
+        _default_reference_weight(fixed_point, lb, ub)
+    else
+        reference_weight
+    end
+    return _scalar_reference_value(wfun(state), "reference_weight")
+end
+
+function _default_reference_weight(fixed_point, lb, ub)
+    x0 = collect(fixed_point)
+    length(x0) == length(lb) == length(ub) || throw(
+        ArgumentError(
+            lazy"fixed_point, lb, and ub must have the same length to build the default reference weight."
+        )
+    )
+    scales = map((x0i, lbi, ubi) -> max(x0i - lbi, ubi - x0i), x0, lb, ub)
+    if any(s -> !(s > 0), scales)
+        throw(
+            ArgumentError(
+                lazy"The training domain must have positive width in every state to build the default reference weight."
+            )
+        )
+    end
+    return let x0 = x0, scales = scales
+        x -> exp(-sum(abs2, (x .- x0) ./ scales))
+    end
+end
+
+function _domain_bounds_for_state(state, domains)
+    n = length(state)
+    length(domains) == n || throw(
+        ArgumentError(
+            lazy"Expected one domain per state; got $(length(domains)) domains for $n states."
+        )
+    )
+    T = promote_type(typeof(first(domains).domain.left), typeof(first(domains).domain.right))
+    lb = Vector{T}(undef, n)
+    ub = Vector{T}(undef, n)
+    for i in 1:n
+        j = findfirst(domains) do d
+            nameof(Symbolics.unwrap(d.variables)) == nameof(Symbolics.unwrap(state[i]))
+        end
+        j === nothing && throw(
+            ArgumentError(
+                lazy"No training-domain bound was found for state $(state[i])."
+            )
+        )
+        lb[i] = domains[j].domain.left
+        ub[i] = domains[j].domain.right
+    end
+    return lb, ub
+end
+
+function _scalar_reference_value(val, name)
+    if val isa AbstractArray
+        length(val) == 1 || throw(
+            ArgumentError(
+                lazy"$name must return a scalar or a one-element array; got length $(length(val))."
+            )
+        )
+        return val[1]
+    end
+    return val
+end
+
+function _vector_reference_value(val)
+    if val isa AbstractArray
+        return collect(val)
+    elseif val isa Tuple
+        return collect(val)
+    else
+        return [val]
+    end
 end
