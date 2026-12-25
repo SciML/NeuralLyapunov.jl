@@ -15,7 +15,7 @@ import DifferentiationInterface
 import ForwardDiff
 using LinearAlgebra: I, dot, ⋅, checksquare
 import Symbolics
-using Symbolics: @variables, Equation, Num, diff2term
+using Symbolics: @register_array_symbolic, @variables, Equation, Num, diff2term
 using ModelingToolkitBase: @named, @parameters, System, PDESystem, parameters, unknowns,
     initial_conditions, operation, unbound_inputs, independent_variables, generate_jacobian,
     generate_control_jacobian
@@ -50,6 +50,7 @@ include("structure_specification.jl")
 include("minimization_conditions.jl")
 include("decrease_conditions.jl")
 include("decrease_conditions_RoA_aware.jl")
+include("registered_dynamics.jl")
 include("NeuralLyapunovPDESystem.jl")
 include("numerical_lyapunov_functions.jl")
 include("local_lyapunov.jl")
