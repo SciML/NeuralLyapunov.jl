@@ -54,20 +54,7 @@ sol = solve(prob, Tsit5(), abstol = 1.0e-10, reltol = 1.0e-10)
 # Test energy conservation
 samples = sol[x]
 
-potential_energy = map(Base.Fix2(U, p), samples)
-kinetic_energy = map(Base.Fix2(T, p), samples)
 total_energy = map(Base.Fix2(E, p), samples)
-
-#=
-plot(
-    sol.t,
-    [potential_energy, kinetic_energy, total_energy],
-    labels=["Potential energy" "Kinetic Energy" "Total Energy"],
-    xlabel="Time",
-    ylabel="Energy"
-)
-=#
-
 avg_energy = sum(total_energy) / length(total_energy)
 @test maximum(abs, total_energy .- avg_energy) / abs(avg_energy) < 1.0e-4
 
