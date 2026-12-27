@@ -74,6 +74,15 @@ end
     @test isfinite(prob_untraceable.f(θ, prob_untraceable.p))
 end
 
+@testset "Registered dynamics preserve empty parameter vectors" begin
+    dynamics(x, p, t) = -(1 + length(p)) .* x
+    @named traced = NeuralLyapunovPDESystem(dynamics, lb, ub, spec; p = Float64[])
+    @named registered = NeuralLyapunovPDESystem(
+        dynamics, lb, ub, spec; p = Float64[], trace_dynamics = false
+    )
+    @test first(problem_loss(registered, discretization)) ≈ first(problem_loss(traced, discretization))
+end
+
 @testset "Registered policy-search dynamics match traced loss" begin
     control_structure = add_policy_search(structure, 1)
     control_spec = NeuralLyapunovSpecification(

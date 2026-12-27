@@ -14,7 +14,7 @@ _control_components(u) = Tuple(u)
 function (w::RegisteredDynamics{PolicySearch})(args::Number...) where {PolicySearch}
     x = collect(args[1:w.nstate])
     control_end = length(args) - w.nparams
-    p = w.nparams == 0 ? SciMLBase.NullParameters() : collect(args[(control_end + 1):end])
+    p = w.nparams == 0 ? similar(x, 0) : collect(args[(control_end + 1):end])
     t = zero(eltype(x))
     y = if PolicySearch
         u = collect(args[(w.nstate + 1):control_end])
