@@ -1,5 +1,8 @@
 using NeuralPDE, Lux, NeuralLyapunov
-using ModelingToolkitBase: @named
+using ModelingToolkitBase: @named, @parameters, System, mtkcompile, unknowns, t_nounits, D_nounits
+using SciMLBase: ODEFunction, ODEInputFunction
+using Symbolics: @variables
+import ForwardDiff
 using StableRNGs
 using Test
 
@@ -97,4 +100,93 @@ end
     loss_traced = pde_loss(pde_traced, control_disc, θ)
     @test pde_loss(pde_registered, control_disc, θ) ≈ loss_traced
     @test isfinite(pde_loss(pde_untraceable, control_disc, θ))
+end
+
+parameterized_dynamics(x, p, t) = p[1] .* x
+numeric_parameter_dynamics(x, p, t) = Float64(p[1]) .* x
+
+@testset "Registered dynamics receive numeric parameters" begin
+    @named traced = NeuralLyapunovPDESystem(parameterized_dynamics, lb, ub, spec; p = [2.0])
+    reference, _ = problem_loss(traced, discretization)
+
+    @testset "$(typeof(dynamics))" for dynamics in (
+            parameterized_dynamics, numeric_parameter_dynamics, ODEFunction(parameterized_dynamics),
+        )
+        @named registered = NeuralLyapunovPDESystem(
+            dynamics, lb, ub, spec; p = [2.0], trace_dynamics = false
+        )
+        loss, _ = problem_loss(registered, discretization)
+        @test loss ≈ reference
+    end
+
+    @variables z₁(t_nounits) z₂(t_nounits)
+    @parameters rate
+    @named system = System(
+        [D_nounits(z₁) ~ rate * z₁, D_nounits(z₂) ~ rate * z₂],
+        t_nounits, [z₁, z₂], [rate]; initial_conditions = [rate => 2.0]
+    )
+    plant = mtkcompile(system; split = false)
+    @named registered_system = NeuralLyapunovPDESystem(
+        plant, [z ∈ (-1.0, 1.0) for z in unknowns(plant)], spec; trace_dynamics = false
+    )
+    @test first(problem_loss(registered_system, discretization)) ≈ reference
+
+    @named registered = NeuralLyapunovPDESystem(
+        parameterized_dynamics, lb, ub, spec; p = [2.0], trace_dynamics = false
+    )
+    estimating = PhysicsInformedNN([chain], strategy; init_params = [ps], init_states = [st], param_estim = true)
+    traced_prob = discretize(traced, estimating)
+    registered_prob = discretize(registered, estimating)
+    loss(prob, θ) = prob.f(θ, prob.p)
+    loss_at_two = loss(traced_prob, traced_prob.u0)
+    for rate in (2.0, 3.0)
+        θ = copy(traced_prob.u0)
+        θ.p[1] = rate
+        @test loss(registered_prob, θ) ≈ loss(traced_prob, θ)
+        @test ForwardDiff.gradient(t -> loss(registered_prob, t), θ) ≈
+            ForwardDiff.gradient(t -> loss(traced_prob, t), θ)
+        rate == 3.0 && @test loss(traced_prob, θ) != loss_at_two
+    end
+end
+
+@testset "Registered policy with a fixed actuator and $control_dim network outputs" for control_dim in (1, 2)
+    control_structure = add_policy_search(
+        structure, control_dim; control_structure = (phi_c, x, x0) -> [0.25, phi_c(x)[1]]
+    )
+    control_spec = NeuralLyapunovSpecification(
+        control_structure, DontCheckNonnegativity(), AsymptoticStability()
+    )
+    dynamics(x, u, p, t) = [x[2] + u[1], -p[1] * x[1] + u[2]]
+    chains = [Lux.Chain(Lux.Dense(2, 1)) for _ in 1:(1 + control_dim)]
+    control_ps = [Lux.setup(rng, c)[1] for c in chains]
+    control_disc = PhysicsInformedNN(chains, strategy; init_params = control_ps)
+
+    @named traced = NeuralLyapunovPDESystem(dynamics, lb, ub, control_spec; p = [2.0])
+    @named registered = NeuralLyapunovPDESystem(
+        ODEInputFunction{false}(dynamics), lb, ub, control_spec; p = [2.0], trace_dynamics = false
+    )
+    reference, _ = problem_loss(traced, control_disc)
+    loss, _ = problem_loss(registered, control_disc)
+    @test loss ≈ reference
+end
+
+@testset "Registered dynamics with 12 states and 4 controls" begin
+    nstate = 12
+    control_structure = add_policy_search(structure, 4)
+    control_spec = NeuralLyapunovSpecification(
+        control_structure, DontCheckNonnegativity(), AsymptoticStability()
+    )
+    function dynamics(x, u, p, t)
+        return [x[i] + u[mod1(i, length(u))] for i in eachindex(x)]
+    end
+    lower, upper = fill(-1.0, nstate), fill(1.0, nstate)
+    chains = [Lux.Chain(Lux.Dense(nstate, 1)) for _ in 1:5]
+    control_ps = [Lux.setup(rng, c)[1] for c in chains]
+    control_disc = PhysicsInformedNN(chains, NeuralPDE.GridTraining(3.0); init_params = control_ps)
+
+    @named traced = NeuralLyapunovPDESystem(dynamics, lower, upper, control_spec)
+    @named registered = NeuralLyapunovPDESystem(
+        dynamics, lower, upper, control_spec; trace_dynamics = false
+    )
+    @test first(problem_loss(registered, control_disc)) ≈ first(problem_loss(traced, control_disc))
 end

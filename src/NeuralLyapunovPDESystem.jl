@@ -41,8 +41,8 @@ Construct a `ModelingToolkit.PDESystem` representing the specified neural Lyapun
   - `trace_dynamics::Bool`: whether to symbolically trace `dynamics` when forming
     ``\\dot{V}``. Defaults to `true`. Set `trace_dynamics = false` to register the supplied
     Julia dynamics so the loss evaluates that function directly. The dynamics must accept a
-    single state vector, and a control vector when policy search is enabled; batched
-    NeuralPDE evaluations are mapped internally. Use this when `dynamics` cannot be traced.
+    single state vector and, for policy search, a control vector. Batched evaluations of
+    registered dynamics use CPU arrays. Use this when `dynamics` cannot be traced.
   - `name`: the name of the constructed `PDESystem`.
 """
 function NeuralLyapunovPDESystem(
@@ -300,18 +300,11 @@ function _NeuralLyapunovPDESystem(
             f = x -> dynamics(x, params, 0)
         end
     else
-        nstate = length(state)
-        ncontrol = policy_search ? control_dim : 0
-        registered = _register_dynamics(dynamics, params, policy_search, nstate, ncontrol)
+        registered = RegisteredDynamics{policy_search}(dynamics, length(state), length(params))
         if policy_search
-            f = function (x)
-                comps = (x..., _control_components(u(x))...)
-                # Registration adds methods with `@eval`, so the first call in this
-                # world age must go through `invokelatest`.
-                return collect(Base.invokelatest(registered, comps...))
-            end
+            f = x -> _symbolic_dynamics(registered, x..., _control_components(u(x))..., params...)
         else
-            f = x -> collect(Base.invokelatest(registered, x...))
+            f = x -> _symbolic_dynamics(registered, x..., params...)
         end
     end
     _V̇ = get_V̇(structure)
