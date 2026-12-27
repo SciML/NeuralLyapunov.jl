@@ -158,7 +158,7 @@ end
     )
     dynamics(x, u, p, t) = [x[2] + u[1], -p[1] * x[1] + u[2]]
     chains = [Lux.Chain(Lux.Dense(2, 1)) for _ in 1:(1 + control_dim)]
-    control_ps = [Lux.setup(rng, c)[1] for c in chains]
+    control_ps = [Lux.f64(Lux.setup(rng, c)[1]) for c in chains]
     control_disc = PhysicsInformedNN(chains, strategy; init_params = control_ps)
 
     @named traced = NeuralLyapunovPDESystem(dynamics, lb, ub, control_spec; p = [2.0])
@@ -181,7 +181,7 @@ end
     end
     lower, upper = fill(-1.0, nstate), fill(1.0, nstate)
     chains = [Lux.Chain(Lux.Dense(nstate, 1)) for _ in 1:5]
-    control_ps = [Lux.setup(rng, c)[1] for c in chains]
+    control_ps = [Lux.f64(Lux.setup(rng, c)[1]) for c in chains]
     control_disc = PhysicsInformedNN(chains, NeuralPDE.GridTraining(3.0); init_params = control_ps)
 
     @named traced = NeuralLyapunovPDESystem(dynamics, lower, upper, control_spec)
