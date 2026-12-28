@@ -21,8 +21,38 @@ run_tests(;
         @time @safetestset "Derivative-specified domain bounds" begin
             include(joinpath(@__DIR__, "Core", "derivative_domain_bounds.jl"))
         end
-        return @time @safetestset "Untraced dynamics" begin
+        @time @safetestset "Untraced dynamics" begin
             include(joinpath(@__DIR__, "Core", "untraced_dynamics.jl"))
+        end
+        return @time @safetestset "Search exponential stability rate" begin
+            include(joinpath(@__DIR__, "Core", "search_exponential_stability.jl"))
+            @testset "Untraced dynamics with a searched rate" begin
+                structure = NonnegativeStructure(1; δ = 0.1)
+                spec = NeuralLyapunovSpecification(
+                    structure, DontCheckNonnegativity(), SearchExponentialStability(; k0 = 0.2)
+                )
+                dynamics(x, p, t) = -p[1] .* x
+                traced = NeuralLyapunovPDESystem(
+                    dynamics, [-1.0], [1.0], spec; p = [1.5], name = :traced
+                )
+                registered = NeuralLyapunovPDESystem(
+                    dynamics, [-1.0], [1.0], spec;
+                    p = [1.5], trace_dynamics = false, name = :registered
+                )
+                chain = Chain(Dense(1, 1))
+                ps, st = Lux.setup(StableRNG(1), chain)
+                disc = PhysicsInformedNN(
+                    [chain], GridTraining(0.5); init_params = [ps], init_states = [st],
+                    param_estim = true
+                )
+                traced_prob = discretize(traced, disc)
+                registered_prob = discretize(registered, disc)
+                for rate in (0.2, 0.5)
+                    θ = copy(traced_prob.u0)
+                    θ.p[1] = NeuralLyapunov._inv_softplus(rate)
+                    @test registered_prob.f(θ, registered_prob.p) ≈ traced_prob.f(θ, traced_prob.p)
+                end
+            end
         end
     end,
     groups = Dict(
