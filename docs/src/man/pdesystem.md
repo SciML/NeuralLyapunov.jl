@@ -34,7 +34,6 @@ constructed with [`add_policy_search`](@ref).
 
 !!! warning
 
-
     When using [`NeuralLyapunovPDESystem`](@ref), the Lyapuonv function structure, minimization and decrease conditions, and dynamics will all be symbolically traced to generate the resulting `PDESystem` equations.
     In some cases tracing results in more efficient code, but in others it can result in inefficiencies or even errors.
     

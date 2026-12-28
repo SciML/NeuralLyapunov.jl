@@ -283,9 +283,9 @@ function _NeuralLyapunovPDESystem(
         initial_conditions,
         policy_search::Bool,
         name;
-        V_ref = nothing,
-        policy_ref = nothing,
-        reference_weight = nothing
+        V_ref,
+        policy_ref,
+        reference_weight
     )::PDESystem
     ########################## Unpack specifications ##########################
     structure = spec.structure
@@ -356,19 +356,35 @@ function _NeuralLyapunovPDESystem(
         end
     end
 
-    append!(
-        eqs,
-        _reference_matching_equations(
-            V,
-            policy_search ? u : nothing,
-            state,
-            domains,
-            fixed_point;
-            V_ref,
-            policy_ref,
-            reference_weight
-        )
-    )
+    if policy_ref !== nothing && !policy_search
+        throw(ArgumentError(lazy"policy_ref requires a neural controller from add_policy_search."))
+    end
+    if V_ref !== nothing || policy_ref !== nothing
+        if reference_weight === nothing
+            lb, ub = _domain_bounds_for_state(state, domains)
+            x0 = collect(fixed_point)
+            length(x0) == length(lb) ||
+                throw(ArgumentError(lazy"fixed_point must have one value per state."))
+            scales = max.(x0 .- lb, ub .- x0)
+            all(>(0), scales) ||
+                throw(ArgumentError(lazy"The default reference weight requires positive scales."))
+            w = exp(-sum(abs2, (state .- x0) ./ scales))
+        else
+            w = _scalar_reference_value(reference_weight(state))
+        end
+        if V_ref !== nothing
+            push!(eqs, w * (_scalar_reference_value(V(state)) - _scalar_reference_value(V_ref(state))) ~ 0)
+        end
+        if policy_ref !== nothing
+            policy = _vector_reference_value(u(state))
+            reference = _vector_reference_value(policy_ref(state))
+            length(policy) == length(reference) ||
+                throw(ArgumentError(lazy"policy_ref returned $(length(reference)) values for $(length(policy)) controls."))
+            append!(eqs, (w .* (policy .- reference)) .~ 0)
+        end
+    elseif reference_weight !== nothing
+        throw(ArgumentError(lazy"reference_weight requires V_ref or policy_ref."))
+    end
 
     bcs = Equation[]
 
@@ -413,142 +429,26 @@ function _NeuralLyapunovPDESystem(
     )
 end
 
-function _reference_matching_equations(
-        V,
-        u,
-        state,
-        domains,
-        fixed_point;
-        V_ref,
-        policy_ref,
-        reference_weight
-    )
-    eqs = Equation[]
-    if V_ref === nothing && policy_ref === nothing
-        if reference_weight !== nothing
-            throw(
-                ArgumentError(
-                    lazy"reference_weight requires V_ref or policy_ref."
-                )
-            )
-        end
-        return eqs
-    end
-
-    if policy_ref !== nothing && u === nothing
-        throw(
-            ArgumentError(
-                lazy"policy_ref requires a neural controller; construct the structure with add_policy_search."
-            )
-        )
-    end
-
-    w = _evaluate_reference_weight(reference_weight, state, domains, fixed_point)
-
-    if V_ref !== nothing
-        V_val = _scalar_reference_value(V(state), "V")
-        V_ref_val = _scalar_reference_value(V_ref(state), "V_ref")
-        push!(eqs, w * (V_val - V_ref_val) ~ 0)
-    end
-
-    if policy_ref !== nothing
-        π_val = _vector_reference_value(u(state))
-        π_ref_val = _vector_reference_value(policy_ref(state))
-        if length(π_val) != length(π_ref_val)
-            throw(
-                ArgumentError(
-                    lazy"policy_ref returned $(length(π_ref_val)) values, but the control dimension is $(length(π_val))."
-                )
-            )
-        end
-        append!(eqs, (w .* (π_val .- π_ref_val)) .~ 0)
-    end
-
-    return eqs
-end
-
-function _evaluate_reference_weight(reference_weight, state, domains, fixed_point)
-    wfun = if reference_weight === nothing
-        lb, ub = _domain_bounds_for_state(state, domains)
-        _default_reference_weight(fixed_point, lb, ub)
-    else
-        reference_weight
-    end
-    return _scalar_reference_value(wfun(state), "reference_weight")
-end
-
-function _default_reference_weight(fixed_point, lb, ub)
-    x0 = collect(fixed_point)
-    length(x0) == length(lb) == length(ub) || throw(
-        ArgumentError(
-            lazy"fixed_point, lb, and ub must have the same length to build the default reference weight."
-        )
-    )
-    scales = map((x0i, lbi, ubi) -> max(x0i - lbi, ubi - x0i), x0, lb, ub)
-    if any(s -> !(s > 0), scales)
-        throw(
-            ArgumentError(
-                lazy"The training domain must have positive width in every state to build the default reference weight."
-            )
-        )
-    end
-    return let x0 = x0, scales = scales
-        x -> exp(-sum(abs2, (x .- x0) ./ scales))
-    end
-end
-
 function _domain_bounds_for_state(state, domains)
-    n = length(state)
-    length(domains) == n || throw(
-        ArgumentError(
-            lazy"Expected one domain per state; got $(length(domains)) domains for $n states."
-        )
-    )
-    T = mapreduce(
-        d -> promote_type(typeof(d.domain.left), typeof(d.domain.right)),
-        promote_type,
-        domains
-    )
-    lb = Vector{T}(undef, n)
-    ub = Vector{T}(undef, n)
-    for i in 1:n
-        j = findfirst(domains) do d
-            nameof(Symbolics.unwrap(d.variables)) == nameof(Symbolics.unwrap(state[i]))
+    length(domains) == length(state) ||
+        throw(ArgumentError(lazy"Expected one training-domain bound per state."))
+    by_name = Dict(nameof(Symbolics.unwrap(d.variables)) => extrema(d.domain) for d in domains)
+    bounds = map(state) do x
+        get(by_name, nameof(Symbolics.unwrap(x))) do
+            throw(ArgumentError(lazy"No training-domain bound was found for state $x."))
         end
-        j === nothing && throw(
-            ArgumentError(
-                lazy"No training-domain bound was found for state $(state[i])."
-            )
-        )
-        lb[i] = domains[j].domain.left
-        ub[i] = domains[j].domain.right
     end
-    return lb, ub
+    T = mapreduce(eltype, promote_type, bounds)
+    return T[first(b) for b in bounds], T[last(b) for b in bounds]
 end
 
-function _scalar_reference_value(val, name)
-    if val isa AbstractArray
-        length(val) == 1 || throw(
-            ArgumentError(
-                lazy"$name must return a scalar or a one-element array; got length $(length(val))."
-            )
-        )
-        return val[1]
-    end
-    return val
-end
+_scalar_reference_value(val) = val
+_scalar_reference_value(val::AbstractArray) = only(val)
 
-function _vector_reference_value(val)
-    if val isa AbstractArray
-        ndims(val) <= 1 || throw(
-            ArgumentError(
-                lazy"Reference policy values must be scalars, tuples, vectors, or 0-dimensional arrays; got a $(ndims(val))-dimensional array of size $(size(val))."
-            )
-        )
-        return collect(vec(val))
-    elseif val isa Tuple
-        return collect(val)
-    else
-        return [val]
-    end
+_vector_reference_value(val) = [val]
+_vector_reference_value(val::Tuple) = collect(val)
+_vector_reference_value(val::AbstractVector) = collect(val)
+_vector_reference_value(val::AbstractArray{T, 0}) where {T} = [val[]]
+function _vector_reference_value(val::AbstractArray)
+    throw(ArgumentError(lazy"Reference policy values must be scalar or one-dimensional, got size $(size(val))."))
 end
