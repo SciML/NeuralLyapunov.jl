@@ -293,19 +293,13 @@ function _NeuralLyapunovPDESystem(
     V(x) = _V(φ, x, fixed_point)
 
     # V̇(x) is the symbolic time derivative of the Lyapunov function
-    if trace_dynamics
-        if policy_search
-            f = x -> dynamics(x, u(x), params, 0)
-        else
-            f = x -> dynamics(x, params, 0)
-        end
+    if !trace_dynamics
+        registered = _register_dynamics(dynamics, length(state), length(params), policy_search)
+        f = x -> registered(x, policy_search ? u(x) : (), params)
+    elseif policy_search
+        f = x -> dynamics(x, u(x), params, 0)
     else
-        registered = RegisteredDynamics{policy_search}(dynamics, length(state), length(params))
-        if policy_search
-            f = x -> _symbolic_dynamics(registered, x..., _control_components(u(x))..., params...)
-        else
-            f = x -> _symbolic_dynamics(registered, x..., params...)
-        end
+        f = x -> dynamics(x, params, 0)
     end
     _V̇ = get_V̇(structure)
     Jφ(x) = Symbolics.jacobian(φ(x), x)
@@ -386,4 +380,35 @@ function _NeuralLyapunovPDESystem(
         initial_conditions,
         name
     )
+end
+
+function _register_dynamics(dynamics, nstate, nparams, policy_search)
+    function point(args...)
+        x = collect(args[1:nstate])
+        control_end = length(args) - nparams
+        p = nparams == 0 ? similar(x, 0) : collect(args[(control_end + 1):end])
+        t = zero(eltype(x))
+        y = if policy_search
+            dynamics(x, collect(args[(nstate + 1):control_end]), p, t)
+        else
+            dynamics(x, p, t)
+        end
+        y isa Number && nstate == 1 && return [y]
+        out = collect(y)
+        length(out) == nstate || throw(ArgumentError(lazy"Expected $nstate dynamics values, got $(length(out))."))
+        return out
+    end
+    batch(args...) = broadcast(point, args...)
+
+    return function (x, u, p)
+        controls = u isa Number ? (u,) : Tuple(u)
+        args = Symbolics.unwrap_const.(Symbolics.unwrap.((x..., controls..., p...)))
+        i = findfirst(arg -> !(arg isa Number), args)
+        isnothing(i) && return point(args...)
+        term = Symbolics.term(
+            batch, args...; vartype = Symbolics.vartype(args[i]),
+            type = Vector{Real}, shape = (1:nstate,)
+        )
+        return collect(Symbolics.wrap(term))
+    end
 end
