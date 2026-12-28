@@ -18,8 +18,11 @@ run_tests(;
         @time @safetestset "Damped pendulum - MultiplicativeLyapunovNet structure" begin
             include(joinpath(@__DIR__, "Core", "damped_pendulum_lux_2.jl"))
         end
-        return @time @safetestset "Derivative-specified domain bounds" begin
+        @time @safetestset "Derivative-specified domain bounds" begin
             include(joinpath(@__DIR__, "Core", "derivative_domain_bounds.jl"))
+        end
+        return @time @safetestset "Search exponential stability rate" begin
+            include(joinpath(@__DIR__, "Core", "search_exponential_stability.jl"))
         end
     end,
     groups = Dict(
