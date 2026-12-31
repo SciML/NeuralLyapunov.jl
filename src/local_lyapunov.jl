@@ -436,8 +436,6 @@ function get_quadratic_lyapunov_function(
         # Solve the LQR problem via Riccati equation
         P, _, K, _, _ = arec(A, B, R, Q)
 
-        P
-
         # Generate closed-loop dynamics
         f = let _K = copy(K), x0 = copy(fixed_point), u0 = copy(u_eq)
             (x, p, t) -> dynamics(x, u0 - _K * (x - x0), p, t)
