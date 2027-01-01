@@ -75,9 +75,8 @@ end
 function train_searched_rate(; k0, weight, maxiters, lr)
     dynamics = (x, p, t) -> -x
     chain = [Chain(Dense(1, 8, tanh), Dense(8, 1))]
-    ps, st = Lux.setup(StableRNG(1), chain)
+    ps, _ = Lux.setup(StableRNG(1), chain)
     ps = Lux.f64(ps)
-    st = Lux.f64(st)
 
     decrease_condition = SearchExponentialStability(; k0, weight)
     structure = NonnegativeStructure(1; δ = 0.1)
@@ -89,28 +88,26 @@ function train_searched_rate(; k0, weight, maxiters, lr)
         chain,
         QuasiRandomTraining(200);
         init_params = ps,
-        init_states = st,
         param_estim = true,
         additional_loss = search_exponential_stability_loss(decrease_condition),
     )
     prob = discretize(pde_system, discretization)
-    @test exponential_stability_rate(prob.u0.p) ≈ k0
-    res = Optimization.solve(prob, OptimizationOptimisers.Adam(lr); maxiters)
-    return res, discretization, structure, dynamics
+    @test exponential_stability_rate(prob.u0[end]) ≈ k0
+    res = Optimization.solve(prob, OptimizationOptimisers.Adam(lr); maxiters, wrap = Val(false))
+    return res, prob, structure, dynamics
 end
 
 @testset "SearchExponentialStability trains a certified rate" begin
     k0 = 0.2
-    res, discretization, structure, dynamics = train_searched_rate(;
+    res, prob, structure, dynamics = train_searched_rate(;
         k0, weight = 1.0e-5, maxiters = 700, lr = 0.05
     )
-    k = exponential_stability_rate(res.u.p)
+    k = exponential_stability_rate(res.u[end])
     @test isfinite(k)
     @test k > 1.5k0
 
-    V, V̇ = get_numerical_lyapunov_function(
-        discretization.phi, res.u.depvar, structure, dynamics, [0.0]
-    )
+    phi, θ = get_network_and_parameters(prob, res)
+    V, V̇ = get_numerical_lyapunov_function(phi, θ, structure, dynamics, [0.0])
     xs = -1.0:0.01:1.0
     @test all(>(0), V([x]) for x in xs if x != 0)
     @test maximum(V̇([x]) + k * V([x]) for x in xs) ≤ 1.0e-4
@@ -120,5 +117,5 @@ end
     k0 = log(2)
     @test NeuralLyapunov._inv_softplus(k0) ≈ 0 atol = 1.0e-12
     res, = train_searched_rate(; k0, weight = 1.0e-3, maxiters = 20, lr = 0.01)
-    @test res.u.p[end] != 0
+    @test res.u[end] != 0
 end

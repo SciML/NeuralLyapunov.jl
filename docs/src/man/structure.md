@@ -11,7 +11,7 @@ In other cases (particularly when they find the NeuralPDE parser has trouble tra
 Users may also combine the two methods, particularly if they find that their structure can be broken down into a component that the NeuralPDE parser has trouble tracing but exists in Lux/Boltz, and another aspect that can be written easily using a [`NeuralLyapunovStructure`](@ref) but does not correspond any existing Lux/Boltz layer.
 (Such an example will be provided below.)
 
-NeuralLyapunov.jl supplies two Lux structures and two pooling layers for structuring ``\phi(x)``, along with three [`NeuralLyapunovStructure`](@ref) transformations.
+NeuralLyapunov.jl supplies two Lux structures, a layer that vanishes at a chosen point, and two pooling layers for structuring ``\phi(x)``, along with three [`NeuralLyapunovStructure`](@ref) transformations.
 Additionally, users can always specify a custom structure using the [`NeuralLyapunovStructure`](@ref) struct.
 
 ## Pre-defined NeuralLyapunov transformations
@@ -48,12 +48,18 @@ MultiplicativeLyapunovNet
 ```
 
 Note that using [`NoAdditionalStructure`](@ref) with [`MultiplicativeLyapunovNet`](@ref) wrapping a Lux model ``\phi`` is the same as using [`PositiveSemiDefiniteStructure`](@ref) the same ``\phi``, but in the former the transformation is handled in the Lux ecosystem and in the latter the transformation is handled in the NeuralPDE/ModelingToolkit ecosystem.
-Similarly, using [`NonnegativeStructure`](@ref) with [`Boltz.Layers.ShiftTo`](https://luxdl.github.io/Boltz.jl/dev/api/layers#Boltz.Layers-API-Reference) is analogous to using [`NoAdditionalStructure`](@ref) with [`AdditiveLyapunovNet`](@ref).
-Because the NeuralPDE parser cannot process ``\phi`` being evaluated at two different points (in this case ``x`` and ``x_0``), we cannot represent this structure purely in the NeuralPDE/ModelingToolkit ecosystem.
+Similarly, using [`NonnegativeStructure`](@ref) with ``\phi(x) - \phi(x_0)`` is analogous to using [`NoAdditionalStructure`](@ref) with [`AdditiveLyapunovNet`](@ref).
+A custom structure can also evaluate ``\phi`` at both ``x`` and ``x_0`` symbolically; `AdditiveLyapunovNet` does so inside the Lux model.
+
+NeuralPDE's `PhysicsInformedNN` evaluates networks without Lux layer state, so every layer of ``\phi`` must be stateless.
+Layers that keep constants in their state, such as `Boltz.Layers.PeriodicEmbedding` and `Boltz.Layers.ShiftTo`, are not supported.
+For a periodic state variable, compute its sine and cosine in a `Lux.WrappedFunction`, as in the [policy search demo](../demos/policy_search.md).
+For a network that must vanish at the fixed point, such as a controller, wrap it in [`VanishAt`](@ref).
 
 Helper layers provided for the above structures are also exported:
 
 ```@docs
+VanishAt
 SoSPooling
 StrictlyPositiveSoSPooling
 ```

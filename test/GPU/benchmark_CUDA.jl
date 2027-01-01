@@ -3,9 +3,11 @@ using ModelingToolkit: unbound_inputs, mtkcompile, unknowns, @named
 using OptimizationOptimisers: Adam
 using Random
 using Lux, LuxCUDA, ComponentArrays
-using Boltz.Layers: ShiftTo, MLP, PeriodicEmbedding
+using Boltz.Layers: MLP
 using Test, LinearAlgebra, StableRNGs
 using DiffEqGPU: EnsembleGPUArray
+
+include(joinpath(@__DIR__, "..", "periodic_embedding.jl"))
 
 const gpud = CUDADevice()
 
@@ -39,11 +41,9 @@ const gpud = CUDADevice()
     )
     ps, st = Lux.setup(rng, chain)
     ps = ps |> ComponentArray |> gpud |> f32
-    st = st |> gpud |> f32
 
     # Define training strategy
     strategy = QuasiRandomTraining(2500)
-    discretization = PhysicsInformedNN(chain, strategy; init_params = ps, init_states = st)
 
     # Define neural Lyapunov structure and minimization condition
     structure = NoAdditionalStructure()
@@ -78,8 +78,7 @@ const gpud = CUDADevice()
         n = 1000,
         optimization_args,
         rng,
-        init_params = ps,
-        init_states = st
+        init_params = ps
     )
 
     # AdditiveLyapunovNet should have no trouble with the globally stable damped SHO, so we
@@ -200,11 +199,9 @@ end
     )
     ps, st = Lux.setup(rng, chain)
     ps = ps |> ComponentArray |> gpud |> f32
-    st = st |> gpud |> f32
 
     # Define training strategy
     strategy = QuasiRandomTraining(2500)
-    discretization = PhysicsInformedNN(chain, strategy; init_params = ps, init_states = st)
 
     # Define neural Lyapunov structure and minimization condition
     structure = NoAdditionalStructure()
@@ -240,7 +237,6 @@ end
         optimization_args,
         rng,
         init_params = ps,
-        init_states = st,
         ensemble_alg = EnsembleGPUArray(LuxCUDA.CUDABackend())
     )
 
@@ -271,11 +267,6 @@ end
 
     upright_equilibrium = Float32[π, 0.0f0]
 
-    # Define embedding layer that is periodic with period 2π with respect to θ
-    # Note: RNG used doesn't matter since the embedding is deterministic
-    periodic_embedding_layer = PeriodicEmbedding([1], Float32[2π])
-    _ps, _st = Lux.setup(Random.default_rng(), periodic_embedding_layer)
-    periodic_embedding(x) = first(periodic_embedding_layer(x, _ps, _st))
     fixed_point_embedded = periodic_embedding(upright_equilibrium)
 
     # Define neural network discretization
@@ -285,7 +276,7 @@ end
     dim_u = 1
     chain = [
         Chain(
-            periodic_embedding_layer,
+            WrappedFunction(periodic_embedding),
             AdditiveLyapunovNet(
                 MLP(dim_state + 1, (dim_hidden, dim_hidden, dim_output), tanh);
                 dim_ϕ = dim_output,
@@ -293,17 +284,16 @@ end
             )
         ),
         Chain(
-            periodic_embedding_layer,
-            ShiftTo(
+            WrappedFunction(periodic_embedding),
+            # The policy vanishes at the fixed point
+            VanishAt(
                 MLP(dim_state + 1, (dim_hidden, dim_hidden, dim_u), tanh),
-                fixed_point_embedded,
-                [0.0f0]
+                fixed_point_embedded
             )
         ),
     ]
     ps, st = Lux.setup(rng, chain)
     ps = ps .|> ComponentArray |> gpud |> f32
-    st = st |> gpud |> f32
 
     # Define neural network discretization
     strategy = QuasiRandomTraining(10000)
@@ -330,7 +320,9 @@ end
 
     # Define optimization parameters
     opt = Adam(0.1f0)
-    optimization_args = [:maxiters => 500]
+    training_devices = Set{Any}()
+    callback = (state, loss) -> (push!(training_devices, get_device_type(state.u)); false)
+    optimization_args = [:maxiters => 500, :callback => callback]
 
     # Run benchmark
     endpoint_check = (x) -> ≈(periodic_embedding(x), fixed_point_embedded, atol = 0.01f0)
@@ -346,10 +338,11 @@ end
         fixed_point = upright_equilibrium,
         optimization_args,
         endpoint_check,
-        init_params = ps,
-        init_states = st
+        init_params = ps
     )
     cm = out.confusion_matrix
+
+    @test training_devices == Set([CUDADevice])
 
     # Resulting controller should drive more states to equilibrium than not
     @test cm.Count[1] + cm.Count[4] > sum(cm.Count[2:3])
