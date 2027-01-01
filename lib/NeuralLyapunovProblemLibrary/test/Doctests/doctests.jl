@@ -5,7 +5,10 @@ println("Running doctests for NeuralLyapunovProblemLibrary")
 DocMeta.setdocmeta!(
     NeuralLyapunovProblemLibrary,
     :DocTestSetup,
-    :(using NeuralLyapunovProblemLibrary, ModelingToolkit);
+    quote
+        using NeuralLyapunovProblemLibrary
+        using ModelingToolkit: @named, mtkcompile, ODEProblem
+    end;
     recursive = true
 )
 
