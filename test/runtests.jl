@@ -91,6 +91,5 @@ run_tests(;
         end,
     ),
     all = ["Core", "Interface", "Policy_search", "ROA", "Local_lyapunov", "Benchmarking", "Unimplemented"],
-    sublib_env = "NEURALLYAPUNOV_TEST_GROUP",
     lib_dir = joinpath(dirname(@__DIR__), "lib"),
 )
